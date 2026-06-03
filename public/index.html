@@ -29,6 +29,7 @@
     #tx-body td { border-bottom:0; }
     #tx-body .json-row td { border-bottom:1px solid var(--line); padding-top:0; }
     #tx-body .json-row pre { margin:0 0 8px; max-height:none; }
+    .wh pre { margin:6px 0 0; max-height:none; }
     .pill { padding:1px 7px; border-radius:20px; font-size:11px; border:1px solid var(--line); }
     .s-posted,.s-paid,.s-approved { color:var(--ok); border-color:#1f6f31; }
     .s-failed,.s-declined { color:var(--bad); border-color:#6f2722; }
@@ -358,7 +359,7 @@ function renderWh(list){
     <div class="wh"><div><span class="e">${esc(w.event)}</span>
       <span class="${sClass(w.body&&w.body.data&&w.body.data.status)}">${esc(w.body&&w.body.data&&w.body.data.status||"")}</span>
       <span class="t">· ${esc(w.received_at)} · payment ${esc(w.payment_id||"—")}${w.signature?` · sig ${esc(String(w.signature).slice(0,10))}…`:""}</span></div>
-      <details><summary>payload</summary><pre>${esc(JSON.stringify(w.body,null,2))}</pre></details></div>`).join("");
+      <pre>${esc(JSON.stringify(w.body,null,2))}</pre></div>`).join("");
 }
 async function refresh(){
   const [tx, wh] = await Promise.all([
