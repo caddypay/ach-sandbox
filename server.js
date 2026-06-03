@@ -102,6 +102,16 @@ app.post("/api/config", (req, res) => {
   res.json({ ok: true });
 });
 
+// List ACH payment methods (for the direct-payment path's method picker).
+app.get("/api/methods", async (_req, res) => {
+  const result = await caddy("GET", "/payment-methods");
+  const list = (result.json && (result.json.data || result.json)) || [];
+  const methods = (Array.isArray(list) ? list : [])
+    .filter((m) => typeof m.driver === "string" && m.driver.endsWith("_ach"))
+    .map((m) => ({ id: m.id, driver: m.driver, name: m.name }));
+  res.json({ ok: result.ok, methods, test_hints: TEST_HINTS });
+});
+
 app.get("/api/transactions", (_req, res) => res.json(store.transactions));
 app.get("/api/webhooks", (_req, res) => res.json(store.webhooks));
 app.get("/api/sessions", (_req, res) => res.json(store.sessions));
@@ -152,6 +162,53 @@ app.post("/api/session", async (req, res) => {
     session: result.json, // full {data, payment_methods, customer, payables}
     client_js: `${baseUrl().replace(/\/api$/, "")}/assets/client.js`,
   });
+});
+
+// Direct payment — POST /payments/charge with raw bank fields (no session/form).
+app.post("/api/charge", async (req, res) => {
+  const b = req.body || {};
+  if (!b.method_id) return res.status(400).json({ error: "method_id required" });
+  const dollars = Number(b.amount);
+  if (!Number.isFinite(dollars) || dollars <= 0)
+    return res.status(400).json({ error: "amount must be a positive number (dollars)" });
+  const cents = Math.round(dollars * 100);
+  const docRef = ref("INV");
+
+  const payment = {
+    payer_name: b.payer_name || "Jane Doe",
+    account_type: b.account_type || "checking",
+    account_number: String(b.account_number || ""),
+    routing_number: String(b.routing_number || ""),
+  };
+  if (b.sec_code) payment.sec_code = b.sec_code;
+
+  const body = {
+    payment_method: b.method_id,
+    customer: {
+      reference: b.customer_reference || ref("CUST"),
+      firstname: b.firstname || "Jane",
+      lastname: b.lastname || "Doe",
+      email: b.email || "jane@example.com",
+    },
+    payable: [{ reference: docRef, type: "invoice", document_number: docRef, total: cents }],
+    payment,
+  };
+  if (PUBLIC_BASE_URL) body.webhook_url = `${PUBLIC_BASE_URL}/webhook`;
+
+  const result = await caddy("POST", "/payments/charge", body);
+  const data = (result.json && result.json.data) || {};
+  // Always record a row so failed charges (no webhook) still show.
+  const tx = store.transactions.find((t) => data.id && t.payment_id === data.id) || {
+    payment_id: data.id || null, events: [], created_at: new Date().toISOString(),
+  };
+  tx.driver = b.driver || data.payment_method?.driver || tx.driver;
+  tx.amount_cents = cents;
+  tx.status = data.status || (result.ok ? "unknown" : "failed");
+  tx.reference_message = data.reference_message ||
+    (result.json && result.json.error && (result.json.error.processor_message || result.json.error.message)) || tx.reference_message;
+  if (!store.transactions.includes(tx)) store.transactions.unshift(tx);
+  saveStore();
+  res.json(result.json);
 });
 
 // Void a payment by CaddyPay payment id.

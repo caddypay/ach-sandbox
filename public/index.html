@@ -19,6 +19,7 @@
     input, select { width:100%; padding:7px 9px; background:var(--bg); border:1px solid var(--line); border-radius:6px; color:var(--txt); font:inherit; }
     button { background:var(--accent); color:#fff; border:0; border-radius:6px; padding:8px 12px; font:inherit; cursor:pointer; }
     button.secondary { background:transparent; border:1px solid var(--line); color:var(--txt); padding:4px 9px; font-size:12px; }
+    button.ghost { background:transparent; border:1px solid var(--line); color:var(--txt); }
     button:hover { filter:brightness(1.08); }
     .row { display:flex; gap:8px; } .row > * { flex:1; }
     .hint { font-size:11px; color:var(--muted); margin-top:6px; }
@@ -44,7 +45,7 @@
     .method .name { font-weight:600; }
     .fields { margin-top:6px; font-size:11.5px; color:var(--muted); }
     .fields code { color:var(--txt); }
-    #form-host { min-height:80px; }
+    .hidden { display:none; }
     caddy-pay { display:block; }
   </style>
 </head>
@@ -71,7 +72,7 @@
       </section>
 
       <section class="panel">
-        <h2>2 · Start session</h2>
+        <h2>2 · New payment</h2>
         <div class="row">
           <div><label>Amount (USD)</label><input id="amount" value="5" /></div>
           <div><label>Customer email</label><input id="email" value="jane@example.com" /></div>
@@ -80,29 +81,54 @@
           <div><label>First name</label><input id="firstname" value="Jane" /></div>
           <div><label>Last name</label><input id="lastname" value="Doe" /></div>
         </div>
-        <div style="margin-top:12px; display:flex; gap:8px; align-items:center;">
-          <button id="start">Create session</button>
-          <span id="start-msg" class="err"></span>
+        <div style="margin-top:12px; display:flex; gap:8px;">
+          <button id="path-session" style="flex:1">Start payment session</button>
+          <button id="path-direct" class="ghost" style="flex:1">Make direct payment</button>
         </div>
+        <div id="path-msg" class="err" style="margin-top:6px"></div>
       </section>
 
-      <section class="panel">
+      <!-- SESSION PATH: methods from the session -->
+      <section class="panel hidden" id="box-methods">
         <h2>3 · Methods from session</h2>
-        <div id="methods"><div class="empty">Create a session to list available payment methods + fields.</div></div>
+        <div id="methods"></div>
+      </section>
+
+      <!-- DIRECT PATH: routing/account straight to /payments/charge -->
+      <section class="panel hidden" id="box-direct">
+        <h2>3 · Direct payment</h2>
+        <label>Payment method</label>
+        <select id="d-method"></select>
+        <div id="d-hint" class="hint"></div>
+        <label>Payer name</label>
+        <input id="d-payer" value="Jane Doe" />
+        <div class="row">
+          <div><label>Account type</label>
+            <select id="d-acctype"><option value="checking">checking</option><option value="savings">savings</option></select>
+          </div>
+          <div><label>Routing number</label><input id="d-routing" /></div>
+        </div>
+        <label>Account number</label>
+        <input id="d-account" />
+        <div style="margin-top:12px; display:flex; gap:8px; align-items:center;">
+          <button id="d-charge">Charge</button>
+          <span id="d-msg"></span>
+        </div>
       </section>
     </div>
 
     <div>
-      <section class="panel">
+      <!-- SESSION PATH: the CaddyPay form -->
+      <section class="panel hidden" id="box-form">
         <h2>4 · CaddyPay payment form</h2>
-        <div id="form-host"><div class="empty">Pick a method above to render its form here.</div></div>
+        <div id="form-host"><div class="empty">Pick a method to fill its fields and render the form.</div></div>
       </section>
 
       <section class="panel">
         <h2>Transactions</h2>
         <table><thead><tr><th>Driver</th><th>Amount</th><th>Status</th><th>Payment ID</th><th>Message</th><th></th></tr></thead>
         <tbody id="tx-body"></tbody></table>
-        <div id="tx-empty" class="empty">No transactions yet — pay through the form above.</div>
+        <div id="tx-empty" class="empty">No transactions yet.</div>
       </section>
 
       <section class="panel">
@@ -114,194 +140,163 @@
   </main>
 
 <script>
-// IIFE so this page never leaks globals — the CaddyPay client.js is an
-// unwrapped bundle that declares top-level globals (incl. `$`).
 (function(){
 const $ = (s) => document.querySelector(s);
-let CFG = null, SESSION = null, CLIENT_JS = null, clientLoaded = false;
 const esc = (x) => String(x==null?"":x).replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const sClass = (s) => "pill s-" + String(s||"unknown").toLowerCase();
+const show = (id, v) => $("#"+id).classList.toggle("hidden", !v);
+let CFG = null, SESSION = null, CLIENT_JS = null, clientLoaded = false;
 
-// Form CSS injected into the <caddy-pay> form (the .payment-form CSS contract).
-// Same example the frontend-components library ships as DEFAULT_GATEWAY_CSS.
 const FORM_CSS = `
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap");
-
-.payment-form {
-  font-family: "Inter", sans-serif;
-  padding: 1rem;
-  background-color: #171a21;
+.payment-form { font-family:"Inter",sans-serif; padding:1rem; background-color:#171a21; }
+.payment-form label { font-family:"Inter",sans-serif; color:#8b93a1; font-size:0.75rem; font-weight:500; }
+.payment-form input, .payment-form select {
+  font-family:"Inter",sans-serif; color:#e6e8ec; background-color:#0f1115; font-weight:500; font-size:0.875rem;
+  border:1px solid #272b34; border-radius:0.5rem; padding:0.5rem 0.75rem; height:2.5rem; box-sizing:border-box; width:100%; outline:none; transition:border-color 0.15s;
 }
-.payment-form label {
-  font-family: "Inter", sans-serif;
-  color: #8b93a1;
-  font-size: 0.75rem;
-  font-weight: 500;
-}
-.payment-form input,
-.payment-form select {
-  font-family: "Inter", sans-serif;
-  color: #e6e8ec;
-  background-color: #0f1115;
-  font-weight: 500;
-  font-size: 0.875rem;
-  border: 1px solid #272b34;
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  height: 2.5rem;
-  box-sizing: border-box;
-  width: 100%;
-  outline: none;
-  transition: border-color 0.15s;
-}
-.payment-form input:focus {
-  border-color: #5b8cff;
-  box-shadow: 0 0 0 2px rgba(91, 140, 255, 0.2);
-}
-.payment-form input.valid { color: #3fb950; }
-.payment-form input.invalid { color: #f85149; }
-.payment-form button {
-  color: #fff;
-  background-color: #5b8cff;
-  font-family: "Inter", sans-serif;
-  font-size: 0.875rem;
-  font-weight: 600;
-  padding: 0.75rem 1.5rem;
-  border: 0;
-  border-radius: 0.5rem;
-  cursor: pointer;
-  width: 100%;
-  transition: background-color 0.15s;
-}
-.payment-form button:hover { background-color: #4a78e6; }
-.payment-form .error { color: #f85149; font-size: 0.65rem; }
+.payment-form input:focus { border-color:#5b8cff; box-shadow:0 0 0 2px rgba(91,140,255,0.2); }
+.payment-form input.valid { color:#3fb950; }
+.payment-form input.invalid { color:#f85149; }
+.payment-form button { color:#fff; background-color:#5b8cff; font-family:"Inter",sans-serif; font-size:0.875rem; font-weight:600; padding:0.75rem 1.5rem; border:0; border-radius:0.5rem; cursor:pointer; width:100%; transition:background-color 0.15s; }
+.payment-form button:hover { background-color:#4a78e6; }
+.payment-form .error { color:#f85149; font-size:0.65rem; }
 `.trim();
+
+function customerName(){ return ($("#firstname").value + " " + $("#lastname").value).trim() || "Jane Doe"; }
+function inOptions(rule){ const r = Array.isArray(rule)?rule.join("|"):String(rule); const m = r.match(/in:([^|]+)/); return m ? m[1].split(",") : null; }
 
 async function loadConfig(){
   CFG = await (await fetch("/api/config")).json();
   $("#h-api").textContent = CFG.caddy_base_url || "(not set)";
-  $("#h-wh").textContent = CFG.webhook_url;
-  $("#wh-url2").textContent = CFG.webhook_url;
+  $("#h-wh").textContent = CFG.webhook_url; $("#wh-url2").textContent = CFG.webhook_url;
   $("#cfg-url").value = CFG.caddy_base_url || "";
   $("#h-cfg").innerHTML = CFG.configured ? '<span class="ok">connected</span>' : '<span class="err">⚠ set URL + token</span>';
 }
-
 $("#cfg-save").addEventListener("click", async () => {
-  $("#cfg-msg").textContent = "";
   await fetch("/api/config", { method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify({ caddy_base_url: $("#cfg-url").value, caddy_token: $("#cfg-token").value }) });
-  $("#cfg-token").value = "";
-  $("#cfg-msg").innerHTML = '<span class="ok">saved</span>';
-  await loadConfig();
+  $("#cfg-token").value = ""; $("#cfg-msg").innerHTML = '<span class="ok">saved</span>'; await loadConfig();
 });
 
-// Step 1: create the session, then read methods + fields FROM the session.
-$("#start").addEventListener("click", async () => {
-  $("#start-msg").textContent = "";
-  const payload = { amount: $("#amount").value, email: $("#email").value,
-    firstname: $("#firstname").value, lastname: $("#lastname").value };
+// ---- Path A: session ----
+$("#path-session").addEventListener("click", async () => {
+  $("#path-msg").textContent = ""; show("box-direct", false);
+  const payload = { amount:$("#amount").value, email:$("#email").value, firstname:$("#firstname").value, lastname:$("#lastname").value };
   const r = await fetch("/api/session", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload) });
   const j = await r.json();
-  if (!r.ok) { $("#start-msg").textContent = (j.error && (j.error.message || JSON.stringify(j.error))) || "session failed"; return; }
+  if (!r.ok) { $("#path-msg").textContent = (j.error && (j.error.message || JSON.stringify(j.error))) || "session failed"; return; }
   SESSION = j.session; CLIENT_JS = j.client_js;
   renderMethods(SESSION.payment_methods || []);
-  $("#form-host").innerHTML = '<div class="empty">Pick a method above to render its form here.</div>';
+  show("box-methods", true); show("box-form", true);
+  $("#form-host").innerHTML = '<div class="empty">Pick a method to fill its fields and render the form.</div>';
 });
 
-// Step 2: list the methods the session returned, with their payment_fields.
 function renderMethods(methods){
   const host = $("#methods");
   if (!methods.length) { host.innerHTML = '<div class="empty">Session returned no payment methods.</div>'; return; }
   host.innerHTML = methods.map(m => {
     const fields = Object.keys(m.payment_fields || {});
     const total = m.checkout && typeof m.checkout.total === "number" ? "$"+(m.checkout.total/100).toFixed(2) : "";
+    const hint = (CFG && CFG.test_hints && CFG.test_hints[m.driver]) ? `<div class="fields">🧪 ${esc(CFG.test_hints[m.driver])}</div>` : "";
     return `<div class="method" id="m-${esc(m.id)}">
-      <div class="top">
-        <div><span class="name">${esc(m.name)}</span> <span class="muted">${esc(m.driver)}</span></div>
-        <button class="secondary" onclick="useMethod('${esc(m.id)}')">Use →</button>
-      </div>
+      <div class="top"><div><span class="name">${esc(m.name)}</span> <span class="muted">${esc(m.driver)}</span></div>
+        <button class="secondary" onclick="useMethod('${esc(m.id)}')">Use →</button></div>
       <div class="muted" style="font-size:11.5px">${total} · id ${esc(m.id)}</div>
-      <div class="fields">fields: ${fields.length ? fields.map(f=>`<code>${esc(f)}</code>`).join(", ") : "<i>none</i>"}</div>
-      ${(CFG && CFG.test_hints && CFG.test_hints[m.driver]) ? `<div class="fields">🧪 ${esc(CFG.test_hints[m.driver])}</div>` : ""}
+      <div class="fields">fields: ${fields.length ? fields.map(f=>`<code>${esc(f)}</code>`).join(", ") : "<i>none</i>"}</div>${hint}
     </div>`;
   }).join("");
 }
 
-// Build the integrator-supplied paymentfields from a method's payment_fields.
-// In `self` mode the component validates these before it will open() the form,
-// so required fields (e.g. AcceptBlue's payer_name) must be present and valid.
-// The iframe still collects the sensitive bank details (account/routing).
-function defaultFields(method, customer){
-  const pf = (method && method.payment_fields) || {};
-  const name = ((customer && ((customer.firstname||"")+" "+(customer.lastname||"")).trim()) || "Jane Doe");
-  const out = {};
-  for (const [field, rule] of Object.entries(pf)) {
-    const r = Array.isArray(rule) ? rule.join("|") : String(rule);
-    const inMatch = r.match(/in:([^|]+)/);
-    if (field === "payer_name") out[field] = name;
-    else if (field === "account_type") out[field] = inMatch ? inMatch[1].split(",")[0] : "checking";
-    else if (field === "client_ip") out[field] = "203.0.113.9";
-    else if (field === "zip") out[field] = "62701";
-    else if (field === "address") out[field] = "123 Main St";
-    else if (field === "email") out[field] = (customer && customer.email) || "jane@example.com";
-    else if (/(^|\|)required(\||$)/.test(r)) out[field] = name; // satisfy any other required field
-  }
-  return out;
-}
-
-// Step 3: render the chosen method's form via the <caddy-pay> client.
-// Mirrors the production Gateway wiring (kept pure/vanilla for this demo):
-//  - wait for the element to be defined,
-//  - attach lifecycle listeners,
-//  - in `self` mode the component does NOT auto-open → call open() on `init`,
-//  - set css/paymentfields/method BEFORE session (session triggers the render).
-async function useMethod(methodId){
+// Pick a method → render its payment_fields as inputs (integrator-supplied),
+// then render the CaddyPay form (which collects the bank account/routing).
+function useMethod(methodId){
   if (!SESSION) return;
   document.querySelectorAll(".method").forEach(e=>e.classList.remove("sel"));
   const card = document.getElementById("m-"+methodId); if (card) card.classList.add("sel");
-  const host = $("#form-host");
+  const method = (SESSION.payment_methods||[]).find(m=>m.id===methodId);
+  const pf = (method && method.payment_fields) || {};
+  const inputs = Object.entries(pf).map(([field, rule]) => {
+    const opts = field === "account_type" ? inOptions(rule) : null;
+    let def = "";
+    if (field === "payer_name") def = customerName();
+    else if (field === "email") def = $("#email").value;
+    else if (field === "client_ip") def = "203.0.113.9";
+    else if (field === "zip") def = "62701"; else if (field === "address") def = "123 Main St";
+    if (opts) return `<label>${esc(field)}</label><select data-pf="${esc(field)}">${opts.map(o=>`<option value="${esc(o)}">${esc(o)}</option>`).join("")}</select>`;
+    return `<label>${esc(field)}</label><input data-pf="${esc(field)}" value="${esc(def)}" />`;
+  }).join("");
+  $("#form-host").innerHTML =
+    `<div class="hint">Integrator-supplied fields (passed to the form as <code>paymentfields</code>):</div>
+     <div id="pf-inputs">${inputs || '<div class="muted">none</div>'}</div>
+     <div style="margin:10px 0"><button onclick="renderForm('${esc(methodId)}')">Render payment form</button></div>
+     <div id="cp-host"></div>`;
+}
+window.useMethod = useMethod;
+
+function readPaymentFields(){
+  const out = {};
+  document.querySelectorAll('#pf-inputs [data-pf]').forEach(el => { out[el.getAttribute('data-pf')] = el.value; });
+  return out;
+}
+
+async function renderForm(methodId){
+  const host = $("#cp-host");
   host.innerHTML = '<div class="muted">loading CaddyPay client…</div>';
   try { await ensureClient(CLIENT_JS); }
   catch (e) { host.innerHTML = '<div class="err">'+esc(e)+'</div>'; return; }
-
   host.innerHTML = "";
   const el = document.createElement("caddy-pay");
   const status = document.createElement("div"); status.className = "hint";
   host.appendChild(el); host.appendChild(status);
-  const setStatus = (t, cls) => { status.className = cls || "hint"; status.textContent = t; };
-
-  el.addEventListener("init", (e) => {
-    if (e.detail && e.detail.initiate === "self" && el.open) el.open();
-    setStatus("form ready — fill the bank details and press the pay button");
-  });
-  el.addEventListener("ready", () => setStatus("form ready — fill the bank details and press the pay button"));
-  el.addEventListener("validate", (e) => setStatus("validation: " + JSON.stringify((e.detail||{}).errors || []), "err"));
+  const setStatus = (t,cls)=>{ status.className = cls||"hint"; status.textContent = t; };
+  el.addEventListener("init", (e) => { if (e.detail && e.detail.initiate === "self" && el.open) el.open(); setStatus("form ready — enter the bank account + routing and pay"); });
+  el.addEventListener("ready", () => setStatus("form ready — enter the bank account + routing and pay"));
+  el.addEventListener("validate", (e) => setStatus("validation: " + JSON.stringify((e.detail||{}).errors||[]), "err"));
   el.addEventListener("error", (e) => setStatus("error: " + esc(JSON.stringify((e.detail||{}).err ?? e.detail)), "err"));
   el.addEventListener("response", () => { setStatus("payment submitted ✓ — watch the webhook inbox", "ok"); refresh(); });
-
-  const method = (SESSION.payment_methods || []).find(m => m.id === methodId);
   el.setAttribute("css", FORM_CSS);
-  el.debug = true;                                    // console diagnostics
-  el.paymentfields = defaultFields(method, SESSION.customer);
-  el.method = methodId;                               // method before session
-  el.session = SESSION;                               // session LAST — triggers the render
+  el.debug = true;
+  el.paymentfields = readPaymentFields();   // integrator fields incl. account_type
+  el.method = methodId;
+  el.session = SESSION;
 }
-window.useMethod = useMethod;
+window.renderForm = renderForm;
 
-// Load client.js and resolve only once <caddy-pay> is DEFINED (script onload
-// alone doesn't guarantee the custom element is registered).
 function ensureClient(src){
   if (clientLoaded) return Promise.resolve();
   return new Promise((resolve, reject) => {
     if (!document.querySelector('script[data-caddy="1"]')) {
-      const s = document.createElement("script");
-      s.src = src; s.defer = true; s.dataset.caddy = "1";
-      s.onerror = () => reject("client.js failed to load");
-      document.head.appendChild(s);
+      const s = document.createElement("script"); s.src = src; s.defer = true; s.dataset.caddy = "1";
+      s.onerror = () => reject("client.js failed to load"); document.head.appendChild(s);
     }
     customElements.whenDefined("caddy-pay").then(() => { clientLoaded = true; resolve(); }, () => reject("<caddy-pay> not defined"));
   });
 }
+
+// ---- Path B: direct ----
+$("#path-direct").addEventListener("click", async () => {
+  $("#path-msg").textContent = ""; show("box-methods", false); show("box-form", false);
+  const r = await fetch("/api/methods").then(r=>r.json()).catch(()=>({methods:[]}));
+  const sel = $("#d-method"); sel.innerHTML = "";
+  (r.methods||[]).forEach(m => { const o=document.createElement("option"); o.value=m.id; o.dataset.driver=m.driver; o.textContent=`${m.name} (${m.driver})`; sel.appendChild(o); });
+  dHint();
+  show("box-direct", true);
+});
+function dHint(){ const o=$("#d-method").selectedOptions[0]; $("#d-hint").textContent = o ? (CFG.test_hints||{})[o.dataset.driver]||"" : ""; }
+$("#d-method").addEventListener("change", dHint);
+$("#d-charge").addEventListener("click", async () => {
+  $("#d-msg").textContent = ""; const o = $("#d-method").selectedOptions[0];
+  if (!o) { $("#d-msg").innerHTML = '<span class="err">no method</span>'; return; }
+  const payload = { method_id:o.value, driver:o.dataset.driver, amount:$("#amount").value,
+    email:$("#email").value, firstname:$("#firstname").value, lastname:$("#lastname").value,
+    payer_name:$("#d-payer").value, account_type:$("#d-acctype").value, account_number:$("#d-account").value, routing_number:$("#d-routing").value };
+  const r = await fetch("/api/charge", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload) });
+  const j = await r.json(); const d = (j && j.data) || j;
+  if (j && j.error) $("#d-msg").innerHTML = '<span class="err">'+esc(j.error.processor_message || j.error.message || JSON.stringify(j.error))+'</span>';
+  else $("#d-msg").innerHTML = '<span class="ok">'+esc(d.status||"sent")+(d.reference_message?" · "+esc(d.reference_message):"")+'</span>';
+  refresh();
+});
 
 async function act(kind, payment_id){
   await fetch("/api/"+kind, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ payment_id }) });
@@ -312,31 +307,25 @@ window.act = act;
 function renderTx(list){
   $("#tx-empty").style.display = list.length ? "none" : "block";
   $("#tx-body").innerHTML = list.map(t => `
-    <tr>
-      <td>${esc(t.driver||"—")}</td>
+    <tr><td>${esc(t.driver||"—")}</td>
       <td class="mono">${t.amount_cents!=null?("$"+(t.amount_cents/100).toFixed(2)):"—"}</td>
       <td><span class="${sClass(t.status)}">${esc(t.status||"—")}</span>${(t.events&&t.events.length)?` <span class="muted">·${t.events.length}wh</span>`:""}</td>
       <td class="mono muted">${esc(t.payment_id||"—")}</td>
       <td class="muted">${esc(t.reference_message||"")}</td>
       <td style="white-space:nowrap">
-        <button class="secondary" onclick="act('status','${t.payment_id}')">status</button>
-        <button class="secondary" onclick="act('void','${t.payment_id}')">void</button>
-        <details><summary>json</summary><pre>${esc(JSON.stringify(t,null,2))}</pre></details>
-      </td>
-    </tr>`).join("");
+        ${t.payment_id?`<button class="secondary" onclick="act('status','${t.payment_id}')">status</button>
+        <button class="secondary" onclick="act('void','${t.payment_id}')">void</button>`:""}
+        <details><summary>json</summary><pre>${esc(JSON.stringify(t,null,2))}</pre></details></td></tr>`).join("");
 }
 function renderWh(list){
   $("#wh-count").textContent = list.length ? `(${list.length})` : "";
   $("#wh-empty").style.display = list.length ? "none" : "block";
   $("#wh-list").innerHTML = list.map(w => `
-    <div class="wh">
-      <div><span class="e">${esc(w.event)}</span>
-        <span class="${sClass(w.body&&w.body.data&&w.body.data.status)}">${esc(w.body&&w.body.data&&w.body.data.status||"")}</span>
-        <span class="t">· ${esc(w.received_at)} · payment ${esc(w.payment_id||"—")}${w.signature?` · sig ${esc(String(w.signature).slice(0,10))}…`:""}</span></div>
-      <details><summary>payload</summary><pre>${esc(JSON.stringify(w.body,null,2))}</pre></details>
-    </div>`).join("");
+    <div class="wh"><div><span class="e">${esc(w.event)}</span>
+      <span class="${sClass(w.body&&w.body.data&&w.body.data.status)}">${esc(w.body&&w.body.data&&w.body.data.status||"")}</span>
+      <span class="t">· ${esc(w.received_at)} · payment ${esc(w.payment_id||"—")}${w.signature?` · sig ${esc(String(w.signature).slice(0,10))}…`:""}</span></div>
+      <details><summary>payload</summary><pre>${esc(JSON.stringify(w.body,null,2))}</pre></details></div>`).join("");
 }
-
 async function refresh(){
   const [tx, wh] = await Promise.all([
     fetch("/api/transactions").then(r=>r.json()).catch(()=>[]),
