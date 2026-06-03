@@ -260,7 +260,15 @@ async function renderForm(methodId){
   el.addEventListener("ready", () => setStatus("form ready — enter the bank account + routing and pay"));
   el.addEventListener("validate", (e) => setStatus("validation: " + JSON.stringify((e.detail||{}).errors||[]), "err"));
   el.addEventListener("error", (e) => setStatus("error: " + esc(JSON.stringify((e.detail||{}).err ?? e.detail)), "err"));
-  el.addEventListener("response", () => { setStatus("payment submitted ✓ — watch the webhook inbox", "ok"); refresh(); });
+  el.addEventListener("response", () => {
+    refresh();
+    // The session is single-use — CaddyPay revokes it on a successful charge.
+    // Hide the now-dead session boxes and prompt a fresh session.
+    SESSION = null;
+    show("box-methods", false);
+    show("box-form", false);
+    $("#path-msg").innerHTML = '<span class="ok">Payment submitted ✓ — session consumed. Start a new payment above; the result is in Transactions / the Webhook inbox →</span>';
+  });
   el.setAttribute("css", FORM_CSS);
   el.debug = true;
   el.paymentfields = readPaymentFields();   // integrator fields incl. account_type
