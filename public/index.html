@@ -171,6 +171,28 @@ function renderMethods(methods){
   }).join("");
 }
 
+// Build the integrator-supplied paymentfields from a method's payment_fields.
+// In `self` mode the component validates these before it will open() the form,
+// so required fields (e.g. AcceptBlue's payer_name) must be present and valid.
+// The iframe still collects the sensitive bank details (account/routing).
+function defaultFields(method, customer){
+  const pf = (method && method.payment_fields) || {};
+  const name = ((customer && ((customer.firstname||"")+" "+(customer.lastname||"")).trim()) || "Jane Doe");
+  const out = {};
+  for (const [field, rule] of Object.entries(pf)) {
+    const r = Array.isArray(rule) ? rule.join("|") : String(rule);
+    const inMatch = r.match(/in:([^|]+)/);
+    if (field === "payer_name") out[field] = name;
+    else if (field === "account_type") out[field] = inMatch ? inMatch[1].split(",")[0] : "checking";
+    else if (field === "client_ip") out[field] = "203.0.113.9";
+    else if (field === "zip") out[field] = "62701";
+    else if (field === "address") out[field] = "123 Main St";
+    else if (field === "email") out[field] = (customer && customer.email) || "jane@example.com";
+    else if (/(^|\|)required(\||$)/.test(r)) out[field] = name; // satisfy any other required field
+  }
+  return out;
+}
+
 // Step 3: render the chosen method's form via the <caddy-pay> client.
 // Mirrors the production Gateway wiring (kept pure/vanilla for this demo):
 //  - wait for the element to be defined,
@@ -201,10 +223,12 @@ async function useMethod(methodId){
   el.addEventListener("error", (e) => setStatus("error: " + esc(JSON.stringify((e.detail||{}).err ?? e.detail)), "err"));
   el.addEventListener("response", () => { setStatus("payment submitted ✓ — watch the webhook inbox", "ok"); refresh(); });
 
+  const method = (SESSION.payment_methods || []).find(m => m.id === methodId);
   el.setAttribute("css", "");
-  el.paymentfields = {};   // self mode: the form collects its own fields
-  el.method = methodId;    // method before session
-  el.session = SESSION;    // session LAST — triggers the iframe render
+  el.debug = true;                                    // console diagnostics
+  el.paymentfields = defaultFields(method, SESSION.customer);
+  el.method = methodId;                               // method before session
+  el.session = SESSION;                               // session LAST — triggers the render
 }
 window.useMethod = useMethod;
 
