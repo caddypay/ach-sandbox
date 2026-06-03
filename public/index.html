@@ -26,6 +26,9 @@
     table { width:100%; border-collapse:collapse; }
     th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); font-size:12.5px; vertical-align:top; }
     th { color:var(--muted); font-weight:500; }
+    #tx-body td { border-bottom:0; }
+    #tx-body .json-row td { border-bottom:1px solid var(--line); padding-top:0; }
+    #tx-body .json-row pre { margin:0 0 8px; max-height:none; }
     .pill { padding:1px 7px; border-radius:20px; font-size:11px; border:1px solid var(--line); }
     .s-posted,.s-paid,.s-approved { color:var(--ok); border-color:#1f6f31; }
     .s-failed,.s-declined { color:var(--bad); border-color:#6f2722; }
@@ -324,8 +327,8 @@ function renderTx(list){
       <td class="muted">${esc(t.reference_message||"")}</td>
       <td style="white-space:nowrap">
         ${t.payment_id?`<button class="secondary" onclick="act('status','${t.payment_id}')">status</button>
-        <button class="secondary" onclick="act('void','${t.payment_id}')">void</button>`:""}
-        <details><summary>json</summary><pre>${esc(JSON.stringify(t,null,2))}</pre></details></td></tr>`).join("");
+        <button class="secondary" onclick="act('void','${t.payment_id}')">void</button>`:""}</td></tr>
+    <tr class="json-row"><td colspan="6"><pre>${esc(JSON.stringify(t,null,2))}</pre></td></tr>`).join("");
 }
 function renderWh(list){
   $("#wh-count").textContent = list.length ? `(${list.length})` : "";
