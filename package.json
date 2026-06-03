@@ -1,0 +1,17 @@
+{
+  "name": "caddy-ach-harness",
+  "version": "0.1.0",
+  "private": true,
+  "description": "FinGrid-style ACH test harness for CaddyPay — create / void / status ACH transactions and observe outbound webhooks.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}

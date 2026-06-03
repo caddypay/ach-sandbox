@@ -1,0 +1,27 @@
+# Lab deployment for the CaddyPay ACH harness.
+# Mirrors the review-app Traefik pattern: routed on the external `gateway`
+# network so CaddyPay (also on the lab) can reach the webhook endpoint, and the
+# UI is reachable at https://${APP_DOMAIN}.
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - data:/app/data
+    networks:
+      - gateway
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=gateway
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}.rule=Host(`${APP_DOMAIN}`)
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}.entrypoints=http
+      - traefik.http.services.${COMPOSE_PROJECT_NAME}.loadbalancer.server.port=3000
+
+volumes:
+  data:
+
+networks:
+  gateway:
+    external: true
