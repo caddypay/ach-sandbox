@@ -190,7 +190,9 @@ $("#path-session").addEventListener("click", async () => {
   const j = await r.json();
   if (!r.ok) { $("#path-msg").textContent = (j.error && (j.error.message || JSON.stringify(j.error))) || "session failed"; return; }
   SESSION = j.session; CLIENT_JS = j.client_js;
-  renderMethods(SESSION.payment_methods || []);
+  // Same ACH-only filter as the direct path — recognized by driver, not id.
+  const achMethods = (SESSION.payment_methods || []).filter(m => typeof m.driver === "string" && m.driver.endsWith("_ach"));
+  renderMethods(achMethods);
   show("box-methods", true); show("box-form", true);
   $("#form-host").innerHTML = '<div class="empty">Pick a method to fill its fields and render the form.</div>';
 });
