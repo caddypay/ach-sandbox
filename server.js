@@ -195,13 +195,8 @@ app.post("/webhook", (req, res) => {
     received_at: new Date().toISOString(),
     event: envelope.event || "(no event field)",
     payment_id: paymentId,
-    signature: req.get("x-caddy-signature") || req.get("x-signature") || req.get("signature") || null,
-    headers: {
-      "content-type": req.get("content-type") || null,
-      "user-agent": req.get("user-agent") || null,
-      "x-caddy-signature": req.get("x-caddy-signature") || null,
-      "x-signature": req.get("x-signature") || null,
-    },
+    signature: req.get("webhook-signature") || null,
+    headers: { ...req.headers },
     body: envelope,
   };
   store.webhooks.unshift(record);
