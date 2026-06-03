@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>CaddyPay ACH Harness</title>
+  <title>CaddyPay ACH Simulator</title>
   <style>
     :root { --bg:#0f1115; --panel:#171a21; --line:#272b34; --txt:#e6e8ec; --muted:#8b93a1; --accent:#5b8cff; --ok:#3fb950; --warn:#d29922; --bad:#f85149; }
     * { box-sizing:border-box; }
     body { margin:0; font:14px/1.5 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt); }
-    header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+    header { padding:12px 20px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
     header h1 { font-size:15px; margin:0; font-weight:600; }
     header .meta { color:var(--muted); font-size:12px; }
     header code { background:var(--panel); padding:2px 6px; border-radius:5px; color:var(--accent); }
-    main { display:grid; grid-template-columns: 360px 1fr; gap:16px; padding:16px; align-items:start; }
-    .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+    main { display:grid; grid-template-columns: 380px 1fr; gap:16px; padding:16px; align-items:start; }
+    .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:16px; }
     .panel h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 12px; }
     label { display:block; font-size:12px; color:var(--muted); margin:8px 0 3px; }
     input, select { width:100%; padding:7px 9px; background:var(--bg); border:1px solid var(--line); border-radius:6px; color:var(--txt); font:inherit; }
@@ -27,8 +27,8 @@
     th { color:var(--muted); font-weight:500; }
     .pill { padding:1px 7px; border-radius:20px; font-size:11px; border:1px solid var(--line); }
     .s-posted,.s-paid,.s-approved { color:var(--ok); border-color:#1f6f31; }
-    .s-failed,.s-declined,.s-request_failed { color:var(--bad); border-color:#6f2722; }
-    .s-unposted,.s-pending,.s-submitted,.s-unknown,.s-voided { color:var(--warn); border-color:#6f5117; }
+    .s-failed,.s-declined { color:var(--bad); border-color:#6f2722; }
+    .s-unposted,.s-pending,.s-submitted,.s-cancelled,.s-voided,.s-refunded,.s-unknown { color:var(--warn); border-color:#6f5117; }
     .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
     .muted { color:var(--muted); }
     details summary { cursor:pointer; color:var(--accent); font-size:12px; }
@@ -37,96 +37,146 @@
     .wh .e { font-weight:600; } .wh .t { color:var(--muted); font-size:11px; }
     .empty { color:var(--muted); padding:18px 4px; text-align:center; }
     .err { color:var(--bad); font-size:12px; }
+    .ok { color:var(--ok); font-size:12px; }
+    #form-host { min-height:80px; }
+    caddy-pay { display:block; }
   </style>
 </head>
 <body>
   <header>
-    <h1>CaddyPay ACH Harness</h1>
-    <span class="meta">API <code id="h-api">…</code></span>
+    <h1>CaddyPay ACH Simulator</h1>
+    <span class="meta">CaddyPay <code id="h-api">…</code></span>
     <span class="meta">webhooks → <code id="h-wh">…</code></span>
     <span class="meta" id="h-cfg"></span>
   </header>
 
   <main>
-    <section class="panel" style="position:sticky; top:16px;">
-      <h2>Create ACH transaction</h2>
-      <form id="charge-form">
-        <label>Driver</label>
-        <select name="driver" id="driver"></select>
+    <div>
+      <section class="panel">
+        <h2>1 · CaddyPay connection</h2>
+        <label>CaddyPay API base URL</label>
+        <input id="cfg-url" placeholder="https://your-instance/api" />
+        <label>Merchant access token</label>
+        <input id="cfg-token" placeholder="2|… (leave blank to keep current)" />
+        <div style="margin-top:10px; display:flex; gap:8px; align-items:center;">
+          <button id="cfg-save">Save connection</button>
+          <span id="cfg-msg"></span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>2 · Start ACH payment (session)</h2>
+        <label>Payment method</label>
+        <select id="method"></select>
         <div id="hint" class="hint"></div>
         <div class="row">
-          <div><label>Amount (USD)</label><input name="amount" id="amount" value="5" /></div>
-          <div><label>Account type</label>
-            <select name="account_type"><option value="checking">checking</option><option value="savings">savings</option></select>
-          </div>
+          <div><label>Amount (USD)</label><input id="amount" value="5" /></div>
+          <div><label>Customer email</label><input id="email" value="jane@example.com" /></div>
         </div>
         <div class="row">
-          <div><label>Routing #</label><input name="routing_number" id="routing_number" /></div>
-          <div><label>Account #</label><input name="account_number" id="account_number" /></div>
+          <div><label>First name</label><input id="firstname" value="Jane" /></div>
+          <div><label>Last name</label><input id="lastname" value="Doe" /></div>
         </div>
-        <label>Payer name</label>
-        <input name="payer_name" value="Jane Doe" />
         <div style="margin-top:12px; display:flex; gap:8px; align-items:center;">
-          <button type="submit">Charge</button>
-          <span id="charge-msg" class="err"></span>
+          <button id="start">Create session &amp; render form</button>
+          <span id="start-msg" class="err"></span>
         </div>
-      </form>
-    </section>
+      </section>
 
-    <div style="display:flex; flex-direction:column; gap:16px;">
+      <section class="panel">
+        <h2>3 · CaddyPay payment form</h2>
+        <div id="form-host"><div class="empty">Create a session to render the CaddyPay form here.</div></div>
+      </section>
+    </div>
+
+    <div>
       <section class="panel">
         <h2>Transactions</h2>
         <table><thead><tr><th>Driver</th><th>Amount</th><th>Status</th><th>Payment ID</th><th>Message</th><th></th></tr></thead>
         <tbody id="tx-body"></tbody></table>
-        <div id="tx-empty" class="empty">No transactions yet.</div>
+        <div id="tx-empty" class="empty">No transactions yet — pay through the form above.</div>
       </section>
 
       <section class="panel">
         <h2>Webhook inbox <span class="muted" id="wh-count"></span></h2>
         <div id="wh-list"></div>
-        <div id="wh-empty" class="empty">No webhooks received yet. Charge something — CaddyPay should call <code id="wh-url2"></code>.</div>
+        <div id="wh-empty" class="empty">No webhooks yet. Complete a payment — CaddyPay calls <code id="wh-url2"></code>.</div>
       </section>
     </div>
   </main>
 
 <script>
 const $ = (s) => document.querySelector(s);
-let CFG = null;
-
-function statusClass(s){ return "pill s-" + String(s||"unknown").toLowerCase(); }
-function esc(x){ return String(x==null?"":x).replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+let CFG = null, clientLoaded = false;
+const esc = (x) => String(x==null?"":x).replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const sClass = (s) => "pill s-" + String(s||"unknown").toLowerCase();
 
 async function loadConfig(){
   CFG = await (await fetch("/api/config")).json();
-  $("#h-api").textContent = CFG.caddy_base_url || "(unset)";
+  $("#h-api").textContent = CFG.caddy_base_url || "(not set)";
   $("#h-wh").textContent = CFG.webhook_url;
   $("#wh-url2").textContent = CFG.webhook_url;
-  $("#h-cfg").innerHTML = CFG.configured ? "" : '<span class="err">⚠ not fully configured (check env)</span>';
-  const sel = $("#driver"); sel.innerHTML = "";
-  CFG.methods.forEach(m => { const o=document.createElement("option"); o.value=m.driver; o.textContent=`${m.label} (${m.id})`; sel.appendChild(o); });
+  $("#cfg-url").value = CFG.caddy_base_url || "";
+  $("#h-cfg").innerHTML = CFG.configured ? '<span class="ok">connected</span>' : '<span class="err">⚠ set URL + token</span>';
+  if (CFG.configured) await loadMethods();
+}
+
+async function loadMethods(){
+  const r = await fetch("/api/methods").then(r=>r.json()).catch(()=>({methods:[]}));
+  const sel = $("#method"); sel.innerHTML = "";
+  (r.methods||[]).forEach(m => { const o=document.createElement("option"); o.value=m.id; o.dataset.driver=m.driver; o.textContent=`${m.name} (${m.driver})`; sel.appendChild(o); });
   applyHint();
 }
 function applyHint(){
-  const d = $("#driver").value;
-  $("#hint").textContent = (CFG.test_hints||{})[d] || "";
-  // pre-fill sane test values
-  if (d === "relia_fund_ach"){ $("#routing_number").value="123456780"; $("#account_number").value="000011229870"; $("#amount").value="5"; }
-  if (d === "accept_blue_ach"){ $("#routing_number").value="490000018"; $("#account_number").value="000123456789"; $("#amount").value="5"; }
+  const opt = $("#method").selectedOptions[0];
+  $("#hint").textContent = opt ? (CFG.test_hints||{})[opt.dataset.driver] || "" : "";
 }
-$("#driver")?.addEventListener("change", applyHint);
+$("#method").addEventListener("change", applyHint);
 
-$("#charge-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  $("#charge-msg").textContent = "";
-  const fd = Object.fromEntries(new FormData(e.target).entries());
-  const r = await fetch("/api/charge", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(fd) });
-  const j = await r.json();
-  if (!r.ok) $("#charge-msg").textContent = j.error || "charge failed";
-  await refresh();
+$("#cfg-save").addEventListener("click", async () => {
+  $("#cfg-msg").textContent = "";
+  await fetch("/api/config", { method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({ caddy_base_url: $("#cfg-url").value, caddy_token: $("#cfg-token").value }) });
+  $("#cfg-token").value = "";
+  $("#cfg-msg").innerHTML = '<span class="ok">saved</span>';
+  await loadConfig();
 });
 
-async function act(kind, local_id){
-  await fetch("/api/"+kind, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ local_id }) });
+function ensureClient(src){
+  return new Promise((resolve, reject) => {
+    if (clientLoaded) return resolve();
+    const s = document.createElement("script");
+    s.src = src; s.onload = () => { clientLoaded = true; resolve(); }; s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+$("#start").addEventListener("click", async () => {
+  $("#start-msg").textContent = "";
+  const opt = $("#method").selectedOptions[0];
+  if (!opt) { $("#start-msg").textContent = "no payment method"; return; }
+  const payload = {
+    method_id: opt.value, driver: opt.dataset.driver,
+    amount: $("#amount").value, email: $("#email").value,
+    firstname: $("#firstname").value, lastname: $("#lastname").value,
+  };
+  const r = await fetch("/api/session", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload) });
+  const j = await r.json();
+  if (!r.ok) { $("#start-msg").textContent = (j.error && (j.error.message || JSON.stringify(j.error))) || "session failed"; return; }
+  try {
+    await ensureClient(j.client_js);
+    const host = $("#form-host"); host.innerHTML = "";
+    const el = document.createElement("caddy-pay");
+    host.appendChild(el);
+    el.session = j.session;     // full {data, payment_methods, ...}
+    el.method = j.method_id;    // lock to chosen ACH method
+  } catch (e) {
+    $("#start-msg").textContent = "could not load CaddyPay client: " + e;
+  }
+});
+
+async function act(kind, payment_id){
+  await fetch("/api/"+kind, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ payment_id }) });
   await refresh();
 }
 
@@ -134,14 +184,14 @@ function renderTx(list){
   $("#tx-empty").style.display = list.length ? "none" : "block";
   $("#tx-body").innerHTML = list.map(t => `
     <tr>
-      <td>${esc(t.driver_label||t.driver)}</td>
-      <td class="mono">$${(t.amount_cents/100).toFixed(2)}</td>
-      <td><span class="${statusClass(t.status)}">${esc(t.status)}</span>${(t.events&&t.events.length)?` <span class="muted">·${t.events.length}wh</span>`:""}</td>
+      <td>${esc(t.driver||"—")}</td>
+      <td class="mono">${t.amount_cents!=null?("$"+(t.amount_cents/100).toFixed(2)):"—"}</td>
+      <td><span class="${sClass(t.status)}">${esc(t.status||"—")}</span>${(t.events&&t.events.length)?` <span class="muted">·${t.events.length}wh</span>`:""}</td>
       <td class="mono muted">${esc(t.payment_id||"—")}</td>
-      <td class="muted">${esc((t.error&&(t.error.processor_message||t.error.message))||t.reference_message||"")}</td>
+      <td class="muted">${esc(t.reference_message||"")}</td>
       <td style="white-space:nowrap">
-        ${t.payment_id?`<button class="secondary" onclick="act('status','${t.local_id}')">status</button>
-        <button class="secondary" onclick="act('void','${t.local_id}')">void</button>`:""}
+        <button class="secondary" onclick="act('status','${t.payment_id}')">status</button>
+        <button class="secondary" onclick="act('void','${t.payment_id}')">void</button>
         <details><summary>json</summary><pre>${esc(JSON.stringify(t,null,2))}</pre></details>
       </td>
     </tr>`).join("");
@@ -152,7 +202,7 @@ function renderWh(list){
   $("#wh-list").innerHTML = list.map(w => `
     <div class="wh">
       <div><span class="e">${esc(w.event)}</span>
-        <span class="${statusClass(w.body&&w.body.data&&w.body.data.status)}">${esc(w.body&&w.body.data&&w.body.data.status||"")}</span>
+        <span class="${sClass(w.body&&w.body.data&&w.body.data.status)}">${esc(w.body&&w.body.data&&w.body.data.status||"")}</span>
         <span class="t">· ${esc(w.received_at)} · payment ${esc(w.payment_id||"—")}${w.signature?` · sig ${esc(String(w.signature).slice(0,10))}…`:""}</span></div>
       <details><summary>payload</summary><pre>${esc(JSON.stringify(w.body,null,2))}</pre></details>
     </div>`).join("");
@@ -160,8 +210,8 @@ function renderWh(list){
 
 async function refresh(){
   const [tx, wh] = await Promise.all([
-    fetch("/api/transactions").then(r=>r.json()),
-    fetch("/api/webhooks").then(r=>r.json()),
+    fetch("/api/transactions").then(r=>r.json()).catch(()=>[]),
+    fetch("/api/webhooks").then(r=>r.json()).catch(()=>[]),
   ]);
   renderTx(tx); renderWh(wh);
 }

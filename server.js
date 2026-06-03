@@ -1,9 +1,14 @@
-// CaddyPay ACH test harness — a small FinGrid-style client.
+// CaddyPay ACH simulator — a small FinGrid-style client.
 //
-// It exercises CaddyPay's ACH endpoints (create / void / status) the way a
-// consumer like FinGrid would, and receives CaddyPay's outbound webhooks so we
-// can confirm they fire for ACH payments. Single Express process, JSON-file
-// store, no database.
+// Flow (per CaddyPay's documented session pattern):
+//   1. POST /api/sessions/payment  -> session token + payment methods
+//   2. Render the form with the <caddy-pay> web component (CaddyPay client,
+//      loaded from {base}/assets/client.js); the customer fills bank details
+//      in the CaddyPay-rendered form and pays.
+//   3. CaddyPay pushes webhooks here so we can confirm they fire.
+//
+// CaddyPay base URL + merchant token are configurable at runtime in the UI.
+// Single Express process, JSON-file store, no database.
 
 import express from "express";
 import fs from "fs";
@@ -12,35 +17,26 @@ import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// ---- Config (env) ----------------------------------------------------------
 const PORT = parseInt(process.env.PORT || "3000", 10);
-const CADDY_BASE_URL = (process.env.CADDY_BASE_URL || "").replace(/\/$/, "");
-const CADDY_TOKEN = process.env.CADDY_TOKEN || "";
-// Public URL of THIS harness, used to tell CaddyPay where to send webhooks.
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "").replace(/\/$/, "");
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, "data", "store.json");
 
-// Driver label -> CaddyPay payment-method id. Add/override via env.
-const METHODS = [
-  { driver: "relia_fund_ach", label: "ReliaFund ACH", id: process.env.METHOD_RELIA_FUND_ACH || "" },
-  { driver: "accept_blue_ach", label: "AcceptBlue ACH", id: process.env.METHOD_ACCEPT_BLUE_ACH || "" },
-].filter((m) => m.id);
-
-// Per-driver sandbox test hints surfaced in the UI.
-const TEST_HINTS = {
-  relia_fund_ach: "Routing 123456780 · account 000011229870=Approved, …871=Notice, …872=Pending, …873=Declined, …874=Error",
-  accept_blue_ach: "Routing 490000018 (approved) / 490000034 (declined) · amount must be UNDER $15 to approve",
+// ---- Store -----------------------------------------------------------------
+let store = {
+  config: {
+    caddy_base_url: (process.env.CADDY_BASE_URL || "").replace(/\/$/, ""),
+    caddy_token: process.env.CADDY_TOKEN || "",
+  },
+  transactions: [],
+  webhooks: [],
+  sessions: [],
 };
-
-// ---- Tiny JSON store -------------------------------------------------------
-let store = { transactions: [], webhooks: [] };
 function loadStore() {
   try {
-    store = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
-    if (!store.transactions) store.transactions = [];
-    if (!store.webhooks) store.webhooks = [];
+    const loaded = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+    store = { ...store, ...loaded, config: { ...store.config, ...(loaded.config || {}) } };
   } catch {
-    store = { transactions: [], webhooks: [] };
+    /* keep defaults */
   }
 }
 function saveStore() {
@@ -49,18 +45,23 @@ function saveStore() {
 }
 loadStore();
 
-let counter = store.transactions.length;
-function nextRef(prefix) {
-  counter += 1;
-  return `${prefix}-${counter}-${Math.random().toString(36).slice(2, 7)}`;
-}
+let counter = 0;
+const ref = (p) => `${p}-${++counter}-${Math.random().toString(36).slice(2, 7)}`;
+
+const TEST_HINTS = {
+  relia_fund_ach: "Routing 123456780 · account 000011229870=Approved, …873=Declined",
+  accept_blue_ach: "Routing 490000018 (approved) · amount must be UNDER $15 to approve",
+};
 
 // ---- CaddyPay client -------------------------------------------------------
+function baseUrl() {
+  return (store.config.caddy_base_url || "").replace(/\/$/, "");
+}
 async function caddy(method, route, body) {
-  const res = await fetch(`${CADDY_BASE_URL}${route}`, {
+  const res = await fetch(`${baseUrl()}${route}`, {
     method,
     headers: {
-      Authorization: `Bearer ${CADDY_TOKEN}`,
+      Authorization: `Bearer ${store.config.caddy_token}`,
       Accept: "application/json",
       "Content-Type": "application/json",
     },
@@ -79,136 +80,161 @@ async function caddy(method, route, body) {
 // ---- App -------------------------------------------------------------------
 const app = express();
 app.use(express.json({ limit: "1mb" }));
-app.use(express.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname, "public")));
 
-// Config for the UI (no secrets).
 app.get("/api/config", (_req, res) => {
   res.json({
-    caddy_base_url: CADDY_BASE_URL,
+    caddy_base_url: store.config.caddy_base_url,
+    token_set: Boolean(store.config.caddy_token),
     public_base_url: PUBLIC_BASE_URL,
     webhook_url: PUBLIC_BASE_URL ? `${PUBLIC_BASE_URL}/webhook` : "(PUBLIC_BASE_URL unset)",
-    methods: METHODS,
+    client_js: store.config.caddy_base_url ? `${baseUrl().replace(/\/api$/, "")}/assets/client.js` : null,
     test_hints: TEST_HINTS,
-    configured: Boolean(CADDY_BASE_URL && CADDY_TOKEN && METHODS.length),
+    configured: Boolean(store.config.caddy_base_url && store.config.caddy_token),
   });
+});
+
+app.post("/api/config", (req, res) => {
+  const { caddy_base_url, caddy_token } = req.body || {};
+  if (typeof caddy_base_url === "string") store.config.caddy_base_url = caddy_base_url.trim().replace(/\/$/, "");
+  if (typeof caddy_token === "string" && caddy_token.trim()) store.config.caddy_token = caddy_token.trim();
+  saveStore();
+  res.json({ ok: true });
+});
+
+// List ACH payment methods from CaddyPay so the UI can pick one.
+app.get("/api/methods", async (_req, res) => {
+  const result = await caddy("GET", "/payment-methods");
+  const list = (result.json && (result.json.data || result.json)) || [];
+  const methods = (Array.isArray(list) ? list : [])
+    .filter((m) => typeof m.driver === "string" && m.driver.endsWith("_ach"))
+    .map((m) => ({ id: m.id, driver: m.driver, name: m.name }));
+  res.json({ ok: result.ok, methods });
 });
 
 app.get("/api/transactions", (_req, res) => res.json(store.transactions));
 app.get("/api/webhooks", (_req, res) => res.json(store.webhooks));
+app.get("/api/sessions", (_req, res) => res.json(store.sessions));
 
-// Create an ACH charge.
-app.post("/api/charge", async (req, res) => {
+// Create a payment session. Returns the full CaddyPay response so the front-end
+// feeds it to the <caddy-pay> component, plus the base for loading client.js.
+app.post("/api/session", async (req, res) => {
   const b = req.body || {};
-  const method = METHODS.find((m) => m.driver === b.driver);
-  if (!method) return res.status(400).json({ error: `Unknown driver: ${b.driver}` });
+  if (!b.method_id) return res.status(400).json({ error: "method_id required" });
 
   const dollars = Number(b.amount);
   if (!Number.isFinite(dollars) || dollars <= 0)
     return res.status(400).json({ error: "amount must be a positive number (dollars)" });
   const cents = Math.round(dollars * 100);
 
-  const docRef = nextRef("INV");
-  const payment = {
-    payer_name: b.payer_name || "Jane Doe",
-    account_type: b.account_type || "checking",
-    account_number: String(b.account_number || ""),
-    routing_number: String(b.routing_number || ""),
-  };
-  if (b.sec_code) payment.sec_code = b.sec_code;
-  if (b.client_ip) payment.client_ip = b.client_ip;
-
-  const chargeBody = {
-    payment_method: method.id,
+  const docRef = ref("INV");
+  const simRef = ref("SIM");
+  const sessionBody = {
     customer: {
-      reference: b.customer_reference || nextRef("CUST"),
+      reference: b.customer_reference || ref("CUST"),
       firstname: b.firstname || "Jane",
       lastname: b.lastname || "Doe",
       email: b.email || "jane@example.com",
     },
     payable: [{ reference: docRef, type: "invoice", document_number: docRef, total: cents }],
-    payment,
+    payment_method: b.method_id,
+    sandbox: true,
+    is_embed: true,
+    payment_form_settings: { payment_initiate: "self" },
+    context: { sim_ref: simRef },
   };
-  if (PUBLIC_BASE_URL) chargeBody.webhook_url = `${PUBLIC_BASE_URL}/webhook`;
+  if (PUBLIC_BASE_URL) sessionBody.webhook_url = `${PUBLIC_BASE_URL}/webhook`;
 
-  const result = await caddy("POST", "/payments/charge", chargeBody);
-  const data = result.json && result.json.data ? result.json.data : result.json;
+  const result = await caddy("POST", "/sessions/payment?sandbox=true", sessionBody);
+  if (!result.ok) return res.status(result.httpStatus).json({ error: result.json });
 
-  const tx = {
-    local_id: nextRef("TX"),
-    driver: method.driver,
-    driver_label: method.label,
+  const data = (result.json && result.json.data) || {};
+  store.sessions.unshift({
+    sim_ref: simRef,
+    session_id: data.id || null,
+    driver: b.driver || null,
+    method_id: b.method_id,
     amount_cents: cents,
-    payment_id: data && data.id ? data.id : null,
-    status: data && data.status ? data.status : result.ok ? "unknown" : "request_failed",
-    reference_message: data && data.reference_message ? data.reference_message : null,
-    reference_id: data && data.reference_id ? data.reference_id : null,
-    error: result.json && result.json.error ? result.json.error : (result.ok ? null : result.json),
-    http_status: result.httpStatus,
-    request: chargeBody,
-    response: result.json,
     created_at: new Date().toISOString(),
-    events: [],
-  };
-  store.transactions.unshift(tx);
+  });
+  if (store.sessions.length > 100) store.sessions.length = 100;
   saveStore();
-  res.json(tx);
+
+  res.json({
+    session: result.json, // full {data, payment_methods, customer, payables}
+    method_id: b.method_id,
+    client_js: `${baseUrl().replace(/\/api$/, "")}/assets/client.js`,
+  });
 });
 
-// Void an existing payment.
+// Void a payment by CaddyPay payment id.
 app.post("/api/void", async (req, res) => {
-  const tx = store.transactions.find((t) => t.local_id === (req.body || {}).local_id);
-  if (!tx) return res.status(404).json({ error: "transaction not found" });
-  if (!tx.payment_id) return res.status(400).json({ error: "transaction has no CaddyPay payment_id" });
-
-  const result = await caddy("POST", "/payments/void", { id: tx.payment_id });
-  const data = result.json && result.json.data ? result.json.data : result.json;
-  tx.last_action = { kind: "void", at: new Date().toISOString(), http_status: result.httpStatus, response: result.json };
-  if (data && data.status) tx.status = data.status;
-  if (result.json && result.json.error) tx.last_action.error = result.json.error;
-  saveStore();
-  res.json(tx);
+  const id = (req.body || {}).payment_id;
+  if (!id) return res.status(400).json({ error: "payment_id required" });
+  const result = await caddy("POST", "/payments/void", { id });
+  upsertFromPayment(result.json, { action: "void" });
+  res.json(result.json);
 });
 
-// Refresh status from CaddyPay. POST /payments/update triggers a live status
-// check against the gateway (StatusFeature) and returns the refreshed payment.
+// Live status refresh (POST /payments/update triggers the gateway status check).
 app.post("/api/status", async (req, res) => {
-  const tx = store.transactions.find((t) => t.local_id === (req.body || {}).local_id);
-  if (!tx) return res.status(404).json({ error: "transaction not found" });
-  if (!tx.payment_id) return res.status(400).json({ error: "transaction has no CaddyPay payment_id" });
-
-  const result = await caddy("POST", "/payments/update", { id: tx.payment_id });
-  const data = result.json && result.json.data ? result.json.data : result.json;
-  tx.last_action = { kind: "status", at: new Date().toISOString(), http_status: result.httpStatus, response: result.json };
-  if (data && data.status) tx.status = data.status;
-  if (data && data.reference_message) tx.reference_message = data.reference_message;
-  saveStore();
-  res.json(tx);
+  const id = (req.body || {}).payment_id;
+  if (!id) return res.status(400).json({ error: "payment_id required" });
+  const result = await caddy("POST", "/payments/update", { id });
+  upsertFromPayment(result.json, { action: "status" });
+  res.json(result.json);
 });
 
-// Receive CaddyPay webhooks. Logs everything and correlates to a transaction.
+// Upsert a transaction row from a PaymentResource (from void/status responses).
+function upsertFromPayment(json, meta = {}) {
+  const p = (json && json.data) || json;
+  if (!p || !p.id) return;
+  let tx = store.transactions.find((t) => t.payment_id === p.id);
+  if (!tx) {
+    tx = { payment_id: p.id, events: [], created_at: new Date().toISOString() };
+    store.transactions.unshift(tx);
+  }
+  tx.driver = p.payment_method?.driver || tx.driver;
+  tx.amount_cents = typeof p.amount === "number" ? p.amount : tx.amount_cents;
+  tx.status = p.status || tx.status;
+  tx.label = p.label || tx.label;
+  tx.detail = p.detail || tx.detail;
+  tx.reference_message = p.reference_message || tx.reference_message;
+  tx.is_voidable = p.is_voidable;
+  tx.is_refundable = p.is_refundable;
+  if (meta.action) tx.last_action = { kind: meta.action, at: new Date().toISOString() };
+  saveStore();
+}
+
+// Receive CaddyPay webhooks; log them and upsert the related transaction.
 app.post("/webhook", (req, res) => {
   const envelope = req.body || {};
   const data = envelope.data || {};
   const paymentId = data.id || null;
 
-  const record = {
+  store.webhooks.unshift({
     received_at: new Date().toISOString(),
-    event: envelope.event || "(no event field)",
+    event: req.get("webhook-event") || envelope.event || "(no event)",
     payment_id: paymentId,
     signature: req.get("webhook-signature") || null,
-    headers: { ...req.headers },
+    trigger: req.get("webhook-trigger") || null,
     body: envelope,
-  };
-  store.webhooks.unshift(record);
-  if (store.webhooks.length > 200) store.webhooks.length = 200;
+  });
+  if (store.webhooks.length > 300) store.webhooks.length = 300;
 
-  if (paymentId) {
-    const tx = store.transactions.find((t) => t.payment_id === paymentId);
-    if (tx) {
-      tx.events.unshift({ event: record.event, status: data.status || null, at: record.received_at });
-      if (data.status) tx.status = data.status;
+  if (paymentId && data.status) {
+    let tx = store.transactions.find((t) => t.payment_id === paymentId);
+    if (!tx) {
+      tx = { payment_id: paymentId, events: [], created_at: new Date().toISOString() };
+      store.transactions.unshift(tx);
     }
+    tx.driver = data.payment_method?.driver || tx.driver;
+    tx.amount_cents = typeof data.amount === "number" ? data.amount : tx.amount_cents;
+    tx.status = data.status;
+    tx.label = data.label || tx.label;
+    tx.detail = data.detail || tx.detail;
+    tx.reference_message = data.reference_message || tx.reference_message;
+    tx.events.unshift({ event: req.get("webhook-event") || envelope.event, status: data.status, at: new Date().toISOString() });
   }
   saveStore();
   res.status(200).json({ received: true });
@@ -217,8 +243,7 @@ app.post("/webhook", (req, res) => {
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
 app.listen(PORT, () => {
-  console.log(`caddy-ach-harness listening on :${PORT}`);
-  console.log(`  CaddyPay:   ${CADDY_BASE_URL || "(CADDY_BASE_URL unset)"}`);
+  console.log(`caddy-ach-simulator on :${PORT}`);
+  console.log(`  CaddyPay:   ${store.config.caddy_base_url || "(unset — set in UI)"}`);
   console.log(`  Public URL: ${PUBLIC_BASE_URL || "(PUBLIC_BASE_URL unset)"}`);
-  console.log(`  Methods:    ${METHODS.map((m) => `${m.driver}=${m.id}`).join(", ") || "(none)"}`);
 });
