@@ -106,6 +106,10 @@
   </main>
 
 <script>
+// IIFE so this page never leaks globals — the CaddyPay client.js is an
+// unwrapped bundle that declares top-level globals (incl. `$`), so a global
+// `const $` here collides with "Identifier '$' has already been declared".
+(function(){
 const $ = (s) => document.querySelector(s);
 let CFG = null, clientLoaded = false;
 const esc = (x) => String(x==null?"":x).replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
@@ -179,6 +183,7 @@ async function act(kind, payment_id){
   await fetch("/api/"+kind, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ payment_id }) });
   await refresh();
 }
+window.act = act; // exposed for inline onclick handlers in the table
 
 function renderTx(list){
   $("#tx-empty").style.display = list.length ? "none" : "block";
@@ -218,6 +223,7 @@ async function refresh(){
 
 loadConfig().then(refresh);
 setInterval(refresh, 3000);
+})();
 </script>
 </body>
 </html>
