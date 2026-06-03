@@ -167,6 +167,7 @@ function renderMethods(methods){
       </div>
       <div class="muted" style="font-size:11.5px">${total} · id ${esc(m.id)}</div>
       <div class="fields">fields: ${fields.length ? fields.map(f=>`<code>${esc(f)}</code>`).join(", ") : "<i>none</i>"}</div>
+      ${(CFG && CFG.test_hints && CFG.test_hints[m.driver]) ? `<div class="fields">🧪 ${esc(CFG.test_hints[m.driver])}</div>` : ""}
     </div>`;
   }).join("");
 }

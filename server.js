@@ -49,8 +49,8 @@ let counter = 0;
 const ref = (p) => `${p}-${++counter}-${Math.random().toString(36).slice(2, 7)}`;
 
 const TEST_HINTS = {
-  relia_fund_ach: "Routing 123456780 · account 000011229870=Approved, …873=Declined",
-  accept_blue_ach: "Routing 490000018 (approved) · amount must be UNDER $15 to approve",
+  relia_fund_ach: "routing 123456780 · account 000011229870=Approved, …871=Notice, …872=Pending, …873=Declined, …874=Error",
+  accept_blue_ach: "routing 490000018=approved / 490000034=declined · account = any number · amount must be UNDER $15 to approve",
 };
 
 // ---- CaddyPay client -------------------------------------------------------
