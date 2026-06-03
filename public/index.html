@@ -169,24 +169,34 @@ const FORM_CSS = `
 function customerName(){ return ($("#firstname").value + " " + $("#lastname").value).trim() || "Jane Doe"; }
 function inOptions(rule){ const r = Array.isArray(rule)?rule.join("|"):String(rule); const m = r.match(/in:([^|]+)/); return m ? m[1].split(",") : null; }
 
+// CaddyPay base URL + token live in THIS browser's localStorage (per browser),
+// passed to our backend per request via headers — never stored server-side.
+const lsUrl = () => (localStorage.getItem("caddy_url") || "");
+const lsToken = () => (localStorage.getItem("caddy_token") || "");
+const caddyHeaders = () => ({ "X-Caddy-Url": lsUrl(), "X-Caddy-Token": lsToken() });
+const configured = () => !!(lsUrl() && lsToken());
+
 async function loadConfig(){
-  CFG = await (await fetch("/api/config")).json();
-  $("#h-api").textContent = CFG.caddy_base_url || "(not set)";
+  CFG = await (await fetch("/api/config")).json();   // env only: webhook_url, test_data
+  $("#h-api").textContent = lsUrl() || "(not set)";
   $("#h-wh").textContent = CFG.webhook_url; $("#wh-url2").textContent = CFG.webhook_url;
-  $("#cfg-url").value = CFG.caddy_base_url || "";
-  $("#h-cfg").innerHTML = CFG.configured ? '<span class="ok">connected</span>' : '<span class="err">⚠ set URL + token</span>';
+  $("#cfg-url").value = lsUrl();
+  $("#h-cfg").innerHTML = configured() ? '<span class="ok">connected (this browser)</span>' : '<span class="err">⚠ set URL + token</span>';
 }
-$("#cfg-save").addEventListener("click", async () => {
-  await fetch("/api/config", { method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({ caddy_base_url: $("#cfg-url").value, caddy_token: $("#cfg-token").value }) });
-  $("#cfg-token").value = ""; $("#cfg-msg").innerHTML = '<span class="ok">saved</span>'; await loadConfig();
+$("#cfg-save").addEventListener("click", () => {
+  const url = $("#cfg-url").value.trim().replace(/\/$/,"");
+  const token = $("#cfg-token").value.trim();
+  if (url) localStorage.setItem("caddy_url", url);
+  if (token) localStorage.setItem("caddy_token", token);
+  $("#cfg-token").value = ""; $("#cfg-msg").innerHTML = '<span class="ok">saved in this browser</span>'; loadConfig();
 });
 
 // ---- Path A: session ----
 $("#path-session").addEventListener("click", async () => {
   $("#path-msg").textContent = ""; show("box-direct", false);
+  if (!configured()) { $("#path-msg").textContent = "Set CaddyPay URL + token first."; return; }
   const payload = { amount:$("#amount").value, email:$("#email").value, firstname:$("#firstname").value, lastname:$("#lastname").value };
-  const r = await fetch("/api/session", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload) });
+  const r = await fetch("/api/session", { method:"POST", headers:{"Content-Type":"application/json", ...caddyHeaders()}, body: JSON.stringify(payload) });
   const j = await r.json();
   if (!r.ok) { $("#path-msg").textContent = (j.error && (j.error.message || JSON.stringify(j.error))) || "session failed"; return; }
   SESSION = j.session; CLIENT_JS = j.client_js;
@@ -291,7 +301,8 @@ function ensureClient(src){
 // ---- Path B: direct ----
 $("#path-direct").addEventListener("click", async () => {
   $("#path-msg").textContent = ""; show("box-methods", false); show("box-form", false);
-  const r = await fetch("/api/methods").then(r=>r.json()).catch(()=>({methods:[]}));
+  if (!configured()) { $("#path-msg").textContent = "Set CaddyPay URL + token first."; return; }
+  const r = await fetch("/api/methods", { headers: caddyHeaders() }).then(r=>r.json()).catch(()=>({methods:[]}));
   const sel = $("#d-method"); sel.innerHTML = "";
   (r.methods||[]).forEach(m => { const o=document.createElement("option"); o.value=m.id; o.dataset.driver=m.driver; o.textContent=`${m.name} (${m.driver})`; sel.appendChild(o); });
   dHint();
@@ -314,7 +325,7 @@ $("#d-charge").addEventListener("click", async () => {
   const payload = { method_id:o.value, driver:o.dataset.driver, amount:$("#amount").value,
     email:$("#email").value, firstname:$("#firstname").value, lastname:$("#lastname").value,
     payer_name:$("#d-payer").value, account_type:$("#d-acctype").value, account_number:$("#d-account").value, routing_number:$("#d-routing").value };
-  const r = await fetch("/api/charge", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload) });
+  const r = await fetch("/api/charge", { method:"POST", headers:{"Content-Type":"application/json", ...caddyHeaders()}, body: JSON.stringify(payload) });
   const j = await r.json(); const d = (j && j.data) || j;
   if (j && j.error) $("#d-msg").innerHTML = '<span class="err">'+esc(j.error.processor_message || j.error.message || JSON.stringify(j.error))+'</span>';
   else $("#d-msg").innerHTML = '<span class="ok">'+esc(d.status||"sent")+(d.reference_message?" · "+esc(d.reference_message):"")+'</span>';
@@ -322,7 +333,7 @@ $("#d-charge").addEventListener("click", async () => {
 });
 
 async function act(kind, payment_id){
-  await fetch("/api/"+kind, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ payment_id }) });
+  await fetch("/api/"+kind, { method:"POST", headers:{"Content-Type":"application/json", ...caddyHeaders()}, body: JSON.stringify({ payment_id }) });
   await refresh();
 }
 window.act = act;
