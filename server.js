@@ -170,13 +170,14 @@ app.post("/api/void", async (req, res) => {
   res.json(tx);
 });
 
-// Refresh status from CaddyPay (GET /payments/{id}).
+// Refresh status from CaddyPay. POST /payments/update triggers a live status
+// check against the gateway (StatusFeature) and returns the refreshed payment.
 app.post("/api/status", async (req, res) => {
   const tx = store.transactions.find((t) => t.local_id === (req.body || {}).local_id);
   if (!tx) return res.status(404).json({ error: "transaction not found" });
   if (!tx.payment_id) return res.status(400).json({ error: "transaction has no CaddyPay payment_id" });
 
-  const result = await caddy("GET", `/payments/${tx.payment_id}`);
+  const result = await caddy("POST", "/payments/update", { id: tx.payment_id });
   const data = result.json && result.json.data ? result.json.data : result.json;
   tx.last_action = { kind: "status", at: new Date().toISOString(), http_status: result.httpStatus, response: result.json };
   if (data && data.status) tx.status = data.status;
