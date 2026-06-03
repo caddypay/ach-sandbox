@@ -130,20 +130,22 @@ const FORM_CSS = `
 .payment-form {
   font-family: "Inter", sans-serif;
   padding: 1rem;
+  background-color: #171a21;
 }
 .payment-form label {
   font-family: "Inter", sans-serif;
-  color: #64748b;
+  color: #8b93a1;
   font-size: 0.75rem;
   font-weight: 500;
 }
 .payment-form input,
 .payment-form select {
   font-family: "Inter", sans-serif;
-  color: #0f172a;
+  color: #e6e8ec;
+  background-color: #0f1115;
   font-weight: 500;
   font-size: 0.875rem;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #272b34;
   border-radius: 0.5rem;
   padding: 0.5rem 0.75rem;
   height: 2.5rem;
@@ -153,14 +155,14 @@ const FORM_CSS = `
   transition: border-color 0.15s;
 }
 .payment-form input:focus {
-  border-color: #6366f1;
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+  border-color: #5b8cff;
+  box-shadow: 0 0 0 2px rgba(91, 140, 255, 0.2);
 }
-.payment-form input.valid { color: #16a34a; }
-.payment-form input.invalid { color: #dc2626; }
+.payment-form input.valid { color: #3fb950; }
+.payment-form input.invalid { color: #f85149; }
 .payment-form button {
   color: #fff;
-  background-color: #6366f1;
+  background-color: #5b8cff;
   font-family: "Inter", sans-serif;
   font-size: 0.875rem;
   font-weight: 600;
@@ -171,8 +173,8 @@ const FORM_CSS = `
   width: 100%;
   transition: background-color 0.15s;
 }
-.payment-form button:hover { background-color: #4f46e5; }
-.payment-form .error { color: #dc2626; font-size: 0.65rem; }
+.payment-form button:hover { background-color: #4a78e6; }
+.payment-form .error { color: #f85149; font-size: 0.65rem; }
 `.trim();
 
 async function loadConfig(){
