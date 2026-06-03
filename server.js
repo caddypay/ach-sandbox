@@ -1,9 +1,9 @@
-// CaddyPay ACH simulator — a small FinGrid-style client.
+// CaddyPay ACH sandbox — a small FinGrid-style client.
 //
 // Credentials are NOT stored on the server. The browser holds the CaddyPay base
 // URL + merchant token in localStorage and sends them per request
 // (X-Caddy-Url / X-Caddy-Token); the server uses them for that call only.
-// The simulator's own public URL comes from the container env (PUBLIC_BASE_URL)
+// The sandbox's own public URL comes from the container env (PUBLIC_BASE_URL)
 // and is where CaddyPay delivers webhooks.
 
 import express from "express";
@@ -34,7 +34,7 @@ loadStore();
 let counter = 0;
 const ref = (p) => `${p}-${++counter}-${Math.random().toString(36).slice(2, 7)}`;
 
-// Driver-keyed sandbox test data. The simulator never knows methods ahead of
+// Driver-keyed sandbox test data. The sandbox never knows methods ahead of
 // time and recognizes them only by `driver` (never id).
 const DRIVER_TEST_DATA = {
   relia_fund_ach: {
@@ -259,7 +259,7 @@ app.post("/webhook", (req, res) => {
 app.get("/healthz", (_req, res) => res.json({ ok: true }));
 
 app.listen(PORT, () => {
-  console.log(`caddy-ach-simulator on :${PORT}`);
+  console.log(`caddy-ach-sandbox on :${PORT}`);
   console.log(`  Public URL: ${PUBLIC_BASE_URL || "(PUBLIC_BASE_URL unset)"}`);
   console.log(`  CaddyPay URL + token: provided by the browser per request (not stored)`);
 });

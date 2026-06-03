@@ -1,4 +1,4 @@
-# CaddyPay ACH Harness
+# CaddyPay ACH Sandbox
 
 A small FinGrid-style client for CaddyPay's ACH integration. It exercises the
 endpoints a consumer (FinGrid) needs and **receives CaddyPay's outbound webhooks**
@@ -6,7 +6,7 @@ so we can confirm they fire for ACH payments.
 
 Covers FinGrid's requirements for **ReliaFund** and **AcceptBlue** ACH:
 
-| FinGrid asks | Harness uses |
+| FinGrid asks | Sandbox uses |
 |---|---|
 | Create ACH | `POST /payments/charge` (unified canonical body) |
 | Void ACH | `POST /payments/void` (`{id}`) |
@@ -38,7 +38,7 @@ For webhooks to arrive locally, `PUBLIC_BASE_URL` must be a URL CaddyPay can rea
 
 ## Deploy on the lab (Traefik)
 
-Same `gateway` network as the review apps, so CaddyPay → harness webhooks work.
+Same `gateway` network as the review apps, so CaddyPay → sandbox webhooks work.
 
 ```bash
 # on the lab server, in this project dir:
@@ -53,7 +53,7 @@ docker compose up -d --build
 |---|---|
 | `CADDY_BASE_URL` | CaddyPay API base, e.g. `https://cu-86ba8ht5r.public.lab.deligo.pl/api` |
 | `CADDY_TOKEN` | merchant API bearer token |
-| `PUBLIC_BASE_URL` | this harness's public URL; webhooks go to `${PUBLIC_BASE_URL}/webhook` |
+| `PUBLIC_BASE_URL` | this sandbox's public URL; webhooks go to `${PUBLIC_BASE_URL}/webhook` |
 | `METHOD_RELIA_FUND_ACH` | ReliaFund ACH payment-method id |
 | `METHOD_ACCEPT_BLUE_ACH` | AcceptBlue ACH payment-method id |
 | `APP_DOMAIN` / `COMPOSE_PROJECT_NAME` | Traefik host + project name (lab) |

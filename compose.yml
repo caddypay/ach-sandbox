@@ -1,4 +1,4 @@
-# Lab deployment for the CaddyPay ACH harness.
+# Lab deployment for the CaddyPay ACH sandbox.
 # Mirrors the review-app Traefik pattern: routed on the external `gateway`
 # network so CaddyPay (also on the lab) can reach the webhook endpoint, and the
 # UI is reachable at https://${APP_DOMAIN}.
