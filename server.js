@@ -102,16 +102,6 @@ app.post("/api/config", (req, res) => {
   res.json({ ok: true });
 });
 
-// List ACH payment methods from CaddyPay so the UI can pick one.
-app.get("/api/methods", async (_req, res) => {
-  const result = await caddy("GET", "/payment-methods");
-  const list = (result.json && (result.json.data || result.json)) || [];
-  const methods = (Array.isArray(list) ? list : [])
-    .filter((m) => typeof m.driver === "string" && m.driver.endsWith("_ach"))
-    .map((m) => ({ id: m.id, driver: m.driver, name: m.name }));
-  res.json({ ok: result.ok, methods });
-});
-
 app.get("/api/transactions", (_req, res) => res.json(store.transactions));
 app.get("/api/webhooks", (_req, res) => res.json(store.webhooks));
 app.get("/api/sessions", (_req, res) => res.json(store.sessions));
@@ -120,7 +110,6 @@ app.get("/api/sessions", (_req, res) => res.json(store.sessions));
 // feeds it to the <caddy-pay> component, plus the base for loading client.js.
 app.post("/api/session", async (req, res) => {
   const b = req.body || {};
-  if (!b.method_id) return res.status(400).json({ error: "method_id required" });
 
   const dollars = Number(b.amount);
   if (!Number.isFinite(dollars) || dollars <= 0)
@@ -129,6 +118,8 @@ app.post("/api/session", async (req, res) => {
 
   const docRef = ref("INV");
   const simRef = ref("SIM");
+  // No payment_method lock: the session returns every available method, and the
+  // UI picks one from session.payment_methods (and shows its payment_fields).
   const sessionBody = {
     customer: {
       reference: b.customer_reference || ref("CUST"),
@@ -137,7 +128,6 @@ app.post("/api/session", async (req, res) => {
       email: b.email || "jane@example.com",
     },
     payable: [{ reference: docRef, type: "invoice", document_number: docRef, total: cents }],
-    payment_method: b.method_id,
     sandbox: true,
     is_embed: true,
     payment_form_settings: { payment_initiate: "self" },
@@ -152,8 +142,6 @@ app.post("/api/session", async (req, res) => {
   store.sessions.unshift({
     sim_ref: simRef,
     session_id: data.id || null,
-    driver: b.driver || null,
-    method_id: b.method_id,
     amount_cents: cents,
     created_at: new Date().toISOString(),
   });
@@ -162,7 +150,6 @@ app.post("/api/session", async (req, res) => {
 
   res.json({
     session: result.json, // full {data, payment_methods, customer, payables}
-    method_id: b.method_id,
     client_js: `${baseUrl().replace(/\/api$/, "")}/assets/client.js`,
   });
 });

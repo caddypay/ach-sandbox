@@ -12,7 +12,7 @@
     header h1 { font-size:15px; margin:0; font-weight:600; }
     header .meta { color:var(--muted); font-size:12px; }
     header code { background:var(--panel); padding:2px 6px; border-radius:5px; color:var(--accent); }
-    main { display:grid; grid-template-columns: 380px 1fr; gap:16px; padding:16px; align-items:start; }
+    main { display:grid; grid-template-columns: 400px 1fr; gap:16px; padding:16px; align-items:start; }
     .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:16px; }
     .panel h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 12px; }
     label { display:block; font-size:12px; color:var(--muted); margin:8px 0 3px; }
@@ -38,6 +38,12 @@
     .empty { color:var(--muted); padding:18px 4px; text-align:center; }
     .err { color:var(--bad); font-size:12px; }
     .ok { color:var(--ok); font-size:12px; }
+    .method { border:1px solid var(--line); border-radius:8px; padding:10px; margin-bottom:8px; }
+    .method.sel { border-color:var(--accent); }
+    .method .top { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .method .name { font-weight:600; }
+    .fields { margin-top:6px; font-size:11.5px; color:var(--muted); }
+    .fields code { color:var(--txt); }
     #form-host { min-height:80px; }
     caddy-pay { display:block; }
   </style>
@@ -65,10 +71,7 @@
       </section>
 
       <section class="panel">
-        <h2>2 · Start ACH payment (session)</h2>
-        <label>Payment method</label>
-        <select id="method"></select>
-        <div id="hint" class="hint"></div>
+        <h2>2 · Start session</h2>
         <div class="row">
           <div><label>Amount (USD)</label><input id="amount" value="5" /></div>
           <div><label>Customer email</label><input id="email" value="jane@example.com" /></div>
@@ -78,18 +81,23 @@
           <div><label>Last name</label><input id="lastname" value="Doe" /></div>
         </div>
         <div style="margin-top:12px; display:flex; gap:8px; align-items:center;">
-          <button id="start">Create session &amp; render form</button>
+          <button id="start">Create session</button>
           <span id="start-msg" class="err"></span>
         </div>
       </section>
 
       <section class="panel">
-        <h2>3 · CaddyPay payment form</h2>
-        <div id="form-host"><div class="empty">Create a session to render the CaddyPay form here.</div></div>
+        <h2>3 · Methods from session</h2>
+        <div id="methods"><div class="empty">Create a session to list available payment methods + fields.</div></div>
       </section>
     </div>
 
     <div>
+      <section class="panel">
+        <h2>4 · CaddyPay payment form</h2>
+        <div id="form-host"><div class="empty">Pick a method above to render its form here.</div></div>
+      </section>
+
       <section class="panel">
         <h2>Transactions</h2>
         <table><thead><tr><th>Driver</th><th>Amount</th><th>Status</th><th>Payment ID</th><th>Message</th><th></th></tr></thead>
@@ -107,11 +115,10 @@
 
 <script>
 // IIFE so this page never leaks globals — the CaddyPay client.js is an
-// unwrapped bundle that declares top-level globals (incl. `$`), so a global
-// `const $` here collides with "Identifier '$' has already been declared".
+// unwrapped bundle that declares top-level globals (incl. `$`).
 (function(){
 const $ = (s) => document.querySelector(s);
-let CFG = null, clientLoaded = false;
+let CFG = null, SESSION = null, CLIENT_JS = null, clientLoaded = false;
 const esc = (x) => String(x==null?"":x).replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const sClass = (s) => "pill s-" + String(s||"unknown").toLowerCase();
 
@@ -122,20 +129,7 @@ async function loadConfig(){
   $("#wh-url2").textContent = CFG.webhook_url;
   $("#cfg-url").value = CFG.caddy_base_url || "";
   $("#h-cfg").innerHTML = CFG.configured ? '<span class="ok">connected</span>' : '<span class="err">⚠ set URL + token</span>';
-  if (CFG.configured) await loadMethods();
 }
-
-async function loadMethods(){
-  const r = await fetch("/api/methods").then(r=>r.json()).catch(()=>({methods:[]}));
-  const sel = $("#method"); sel.innerHTML = "";
-  (r.methods||[]).forEach(m => { const o=document.createElement("option"); o.value=m.id; o.dataset.driver=m.driver; o.textContent=`${m.name} (${m.driver})`; sel.appendChild(o); });
-  applyHint();
-}
-function applyHint(){
-  const opt = $("#method").selectedOptions[0];
-  $("#hint").textContent = opt ? (CFG.test_hints||{})[opt.dataset.driver] || "" : "";
-}
-$("#method").addEventListener("change", applyHint);
 
 $("#cfg-save").addEventListener("click", async () => {
   $("#cfg-msg").textContent = "";
@@ -146,44 +140,69 @@ $("#cfg-save").addEventListener("click", async () => {
   await loadConfig();
 });
 
+// Step 1: create the session, then read methods + fields FROM the session.
+$("#start").addEventListener("click", async () => {
+  $("#start-msg").textContent = "";
+  const payload = { amount: $("#amount").value, email: $("#email").value,
+    firstname: $("#firstname").value, lastname: $("#lastname").value };
+  const r = await fetch("/api/session", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload) });
+  const j = await r.json();
+  if (!r.ok) { $("#start-msg").textContent = (j.error && (j.error.message || JSON.stringify(j.error))) || "session failed"; return; }
+  SESSION = j.session; CLIENT_JS = j.client_js;
+  renderMethods(SESSION.payment_methods || []);
+  $("#form-host").innerHTML = '<div class="empty">Pick a method above to render its form here.</div>';
+});
+
+// Step 2: list the methods the session returned, with their payment_fields.
+function renderMethods(methods){
+  const host = $("#methods");
+  if (!methods.length) { host.innerHTML = '<div class="empty">Session returned no payment methods.</div>'; return; }
+  host.innerHTML = methods.map(m => {
+    const fields = Object.keys(m.payment_fields || {});
+    const total = m.checkout && typeof m.checkout.total === "number" ? "$"+(m.checkout.total/100).toFixed(2) : "";
+    return `<div class="method" id="m-${esc(m.id)}">
+      <div class="top">
+        <div><span class="name">${esc(m.name)}</span> <span class="muted">${esc(m.driver)}</span></div>
+        <button class="secondary" onclick="useMethod('${esc(m.id)}')">Use →</button>
+      </div>
+      <div class="muted" style="font-size:11.5px">${total} · id ${esc(m.id)}</div>
+      <div class="fields">fields: ${fields.length ? fields.map(f=>`<code>${esc(f)}</code>`).join(", ") : "<i>none</i>"}</div>
+    </div>`;
+  }).join("");
+}
+
+// Step 3: render the chosen method's form via the <caddy-pay> client.
+async function useMethod(methodId){
+  if (!SESSION) return;
+  document.querySelectorAll(".method").forEach(e=>e.classList.remove("sel"));
+  const card = document.getElementById("m-"+methodId); if (card) card.classList.add("sel");
+  try {
+    await ensureClient(CLIENT_JS);
+    const host = $("#form-host"); host.innerHTML = "";
+    const el = document.createElement("caddy-pay");
+    host.appendChild(el);
+    el.session = SESSION;   // full {data, payment_methods, ...}
+    el.method = methodId;   // chosen method from the session
+  } catch (e) {
+    $("#form-host").innerHTML = '<div class="err">could not load CaddyPay client: '+esc(e)+'</div>';
+  }
+}
+window.useMethod = useMethod;
+
 function ensureClient(src){
   return new Promise((resolve, reject) => {
     if (clientLoaded) return resolve();
     const s = document.createElement("script");
-    s.src = src; s.onload = () => { clientLoaded = true; resolve(); }; s.onerror = reject;
+    s.src = src; s.onload = () => { clientLoaded = true; resolve(); }; s.onerror = () => reject("load failed");
     document.head.appendChild(s);
   });
 }
-
-$("#start").addEventListener("click", async () => {
-  $("#start-msg").textContent = "";
-  const opt = $("#method").selectedOptions[0];
-  if (!opt) { $("#start-msg").textContent = "no payment method"; return; }
-  const payload = {
-    method_id: opt.value, driver: opt.dataset.driver,
-    amount: $("#amount").value, email: $("#email").value,
-    firstname: $("#firstname").value, lastname: $("#lastname").value,
-  };
-  const r = await fetch("/api/session", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload) });
-  const j = await r.json();
-  if (!r.ok) { $("#start-msg").textContent = (j.error && (j.error.message || JSON.stringify(j.error))) || "session failed"; return; }
-  try {
-    await ensureClient(j.client_js);
-    const host = $("#form-host"); host.innerHTML = "";
-    const el = document.createElement("caddy-pay");
-    host.appendChild(el);
-    el.session = j.session;     // full {data, payment_methods, ...}
-    el.method = j.method_id;    // lock to chosen ACH method
-  } catch (e) {
-    $("#start-msg").textContent = "could not load CaddyPay client: " + e;
-  }
-});
 
 async function act(kind, payment_id){
   await fetch("/api/"+kind, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ payment_id }) });
   await refresh();
 }
-window.act = act; // exposed for inline onclick handlers in the table
+window.act = act;
 
 function renderTx(list){
   $("#tx-empty").style.display = list.length ? "none" : "block";
