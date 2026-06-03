@@ -2,7 +2,7 @@
 //
 // Credentials are NOT stored on the server. The browser holds the CaddyPay base
 // URL + merchant token in localStorage and sends them per request
-// (X-Caddy-Url / X-Caddy-Token); the server uses them for that call only.
+// (Caddy-Url / Caddy-Token headers); the server uses them for that call only.
 // The sandbox's own public URL comes from the container env (PUBLIC_BASE_URL)
 // and is where CaddyPay delivers webhooks.
 
@@ -52,8 +52,8 @@ const DRIVER_TEST_DATA = {
 // ---- CaddyPay client — auth comes from the request, never stored ----
 function caddyAuth(req) {
   return {
-    baseUrl: (req.get("x-caddy-url") || "").replace(/\/$/, ""),
-    token: req.get("x-caddy-token") || "",
+    baseUrl: (req.get("caddy-url") || "").replace(/\/$/, ""),
+    token: req.get("caddy-token") || "",
   };
 }
 function requireAuth(req, res) {

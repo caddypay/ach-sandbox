@@ -28,9 +28,9 @@ Single Express process, JSON-file store (`data/store.json`), no database.
 ## Run locally
 
 ```bash
-cp .env.example .env      # set CADDY_TOKEN; PUBLIC_BASE_URL must be reachable by CaddyPay
+cp .env.example .env      # set PUBLIC_BASE_URL (must be reachable by CaddyPay)
 npm install
-npm start                 # http://localhost:3000
+npm start                 # http://localhost:3000 — set CaddyPay URL + token in the UI
 ```
 
 For webhooks to arrive locally, `PUBLIC_BASE_URL` must be a URL CaddyPay can reach
@@ -42,7 +42,7 @@ Same `gateway` network as the review apps, so CaddyPay → sandbox webhooks work
 
 ```bash
 # on the lab server, in this project dir:
-cp .env.example .env      # set CADDY_TOKEN, APP_DOMAIN, PUBLIC_BASE_URL
+cp .env.example .env      # set APP_DOMAIN, PUBLIC_BASE_URL
 docker compose up -d --build
 # UI + webhook endpoint at https://${APP_DOMAIN}
 ```
@@ -51,12 +51,13 @@ docker compose up -d --build
 
 | Var | Meaning |
 |---|---|
-| `CADDY_BASE_URL` | CaddyPay API base, e.g. `https://cu-86ba8ht5r.public.lab.deligo.pl/api` |
-| `CADDY_TOKEN` | merchant API bearer token |
 | `PUBLIC_BASE_URL` | this sandbox's public URL; webhooks go to `${PUBLIC_BASE_URL}/webhook` |
-| `METHOD_RELIA_FUND_ACH` | ReliaFund ACH payment-method id |
-| `METHOD_ACCEPT_BLUE_ACH` | AcceptBlue ACH payment-method id |
-| `APP_DOMAIN` / `COMPOSE_PROJECT_NAME` | Traefik host + project name (lab) |
+| `APP_DOMAIN` / `COMPOSE_PROJECT_NAME` | Traefik host + project name |
+
+> The CaddyPay API base URL + merchant access token are **not** env vars — each
+> browser sets them in the connection panel; they live in that browser's
+> localStorage and are sent per request (`Caddy-Url` / `Caddy-Token`). Nothing
+> credential-related is stored on the server.
 
 ## Sandbox test data
 

@@ -174,7 +174,7 @@ function inOptions(rule){ const r = Array.isArray(rule)?rule.join("|"):String(ru
 // passed to our backend per request via headers — never stored server-side.
 const lsUrl = () => (localStorage.getItem("caddy_url") || "");
 const lsToken = () => (localStorage.getItem("caddy_token") || "");
-const caddyHeaders = () => ({ "X-Caddy-Url": lsUrl(), "X-Caddy-Token": lsToken() });
+const caddyHeaders = () => ({ "Caddy-Url": lsUrl(), "Caddy-Token": lsToken() });
 const configured = () => !!(lsUrl() && lsToken());
 
 async function loadConfig(){
