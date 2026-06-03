@@ -172,29 +172,54 @@ function renderMethods(methods){
 }
 
 // Step 3: render the chosen method's form via the <caddy-pay> client.
+// Mirrors the production Gateway wiring (kept pure/vanilla for this demo):
+//  - wait for the element to be defined,
+//  - attach lifecycle listeners,
+//  - in `self` mode the component does NOT auto-open → call open() on `init`,
+//  - set css/paymentfields/method BEFORE session (session triggers the render).
 async function useMethod(methodId){
   if (!SESSION) return;
   document.querySelectorAll(".method").forEach(e=>e.classList.remove("sel"));
   const card = document.getElementById("m-"+methodId); if (card) card.classList.add("sel");
-  try {
-    await ensureClient(CLIENT_JS);
-    const host = $("#form-host"); host.innerHTML = "";
-    const el = document.createElement("caddy-pay");
-    host.appendChild(el);
-    el.session = SESSION;   // full {data, payment_methods, ...}
-    el.method = methodId;   // chosen method from the session
-  } catch (e) {
-    $("#form-host").innerHTML = '<div class="err">could not load CaddyPay client: '+esc(e)+'</div>';
-  }
+  const host = $("#form-host");
+  host.innerHTML = '<div class="muted">loading CaddyPay client…</div>';
+  try { await ensureClient(CLIENT_JS); }
+  catch (e) { host.innerHTML = '<div class="err">'+esc(e)+'</div>'; return; }
+
+  host.innerHTML = "";
+  const el = document.createElement("caddy-pay");
+  const status = document.createElement("div"); status.className = "hint";
+  host.appendChild(el); host.appendChild(status);
+  const setStatus = (t, cls) => { status.className = cls || "hint"; status.textContent = t; };
+
+  el.addEventListener("init", (e) => {
+    if (e.detail && e.detail.initiate === "self" && el.open) el.open();
+    setStatus("form ready — fill the bank details and press the pay button");
+  });
+  el.addEventListener("ready", () => setStatus("form ready — fill the bank details and press the pay button"));
+  el.addEventListener("validate", (e) => setStatus("validation: " + JSON.stringify((e.detail||{}).errors || []), "err"));
+  el.addEventListener("error", (e) => setStatus("error: " + esc(JSON.stringify((e.detail||{}).err ?? e.detail)), "err"));
+  el.addEventListener("response", () => { setStatus("payment submitted ✓ — watch the webhook inbox", "ok"); refresh(); });
+
+  el.setAttribute("css", "");
+  el.paymentfields = {};   // self mode: the form collects its own fields
+  el.method = methodId;    // method before session
+  el.session = SESSION;    // session LAST — triggers the iframe render
 }
 window.useMethod = useMethod;
 
+// Load client.js and resolve only once <caddy-pay> is DEFINED (script onload
+// alone doesn't guarantee the custom element is registered).
 function ensureClient(src){
+  if (clientLoaded) return Promise.resolve();
   return new Promise((resolve, reject) => {
-    if (clientLoaded) return resolve();
-    const s = document.createElement("script");
-    s.src = src; s.onload = () => { clientLoaded = true; resolve(); }; s.onerror = () => reject("load failed");
-    document.head.appendChild(s);
+    if (!document.querySelector('script[data-caddy="1"]')) {
+      const s = document.createElement("script");
+      s.src = src; s.defer = true; s.dataset.caddy = "1";
+      s.onerror = () => reject("client.js failed to load");
+      document.head.appendChild(s);
+    }
+    customElements.whenDefined("caddy-pay").then(() => { clientLoaded = true; resolve(); }, () => reject("<caddy-pay> not defined"));
   });
 }
 
