@@ -122,6 +122,59 @@ let CFG = null, SESSION = null, CLIENT_JS = null, clientLoaded = false;
 const esc = (x) => String(x==null?"":x).replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const sClass = (s) => "pill s-" + String(s||"unknown").toLowerCase();
 
+// Form CSS injected into the <caddy-pay> form (the .payment-form CSS contract).
+// Same example the frontend-components library ships as DEFAULT_GATEWAY_CSS.
+const FORM_CSS = `
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap");
+
+.payment-form {
+  font-family: "Inter", sans-serif;
+  padding: 1rem;
+}
+.payment-form label {
+  font-family: "Inter", sans-serif;
+  color: #64748b;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.payment-form input,
+.payment-form select {
+  font-family: "Inter", sans-serif;
+  color: #0f172a;
+  font-weight: 500;
+  font-size: 0.875rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  height: 2.5rem;
+  box-sizing: border-box;
+  width: 100%;
+  outline: none;
+  transition: border-color 0.15s;
+}
+.payment-form input:focus {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+}
+.payment-form input.valid { color: #16a34a; }
+.payment-form input.invalid { color: #dc2626; }
+.payment-form button {
+  color: #fff;
+  background-color: #6366f1;
+  font-family: "Inter", sans-serif;
+  font-size: 0.875rem;
+  font-weight: 600;
+  padding: 0.75rem 1.5rem;
+  border: 0;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  width: 100%;
+  transition: background-color 0.15s;
+}
+.payment-form button:hover { background-color: #4f46e5; }
+.payment-form .error { color: #dc2626; font-size: 0.65rem; }
+`.trim();
+
 async function loadConfig(){
   CFG = await (await fetch("/api/config")).json();
   $("#h-api").textContent = CFG.caddy_base_url || "(not set)";
@@ -225,7 +278,7 @@ async function useMethod(methodId){
   el.addEventListener("response", () => { setStatus("payment submitted ✓ — watch the webhook inbox", "ok"); refresh(); });
 
   const method = (SESSION.payment_methods || []).find(m => m.id === methodId);
-  el.setAttribute("css", "");
+  el.setAttribute("css", FORM_CSS);
   el.debug = true;                                    // console diagnostics
   el.paymentfields = defaultFields(method, SESSION.customer);
   el.method = methodId;                               // method before session
