@@ -48,9 +48,21 @@ loadStore();
 let counter = 0;
 const ref = (p) => `${p}-${++counter}-${Math.random().toString(36).slice(2, 7)}`;
 
-const TEST_HINTS = {
-  relia_fund_ach: "routing 123456780 · account 000011229870=Approved, …871=Notice, …872=Pending, …873=Declined, …874=Error",
-  accept_blue_ach: "routing 490000018=approved / 490000034=declined · account = any number · amount must be UNDER $15 to approve",
+// Driver-keyed sandbox test data. The simulator never knows methods ahead of
+// time and never recognizes them by id — it reads the method list from the
+// server and keys everything on the `driver`. This maps a driver to its test
+// routing/account so the UI can pre-fill and hint per driver.
+const DRIVER_TEST_DATA = {
+  relia_fund_ach: {
+    routing: "123456780",
+    account: "000011229870",
+    note: "routing 123456780 · account 000011229870=Approved, …871=Notice, …872=Pending, …873=Declined, …874=Error",
+  },
+  accept_blue_ach: {
+    routing: "490000018",
+    account: "1234567890",
+    note: "routing 490000018=approved / 490000034=declined · account = any number · amount must be UNDER $15",
+  },
 };
 
 // ---- CaddyPay client -------------------------------------------------------
@@ -89,7 +101,7 @@ app.get("/api/config", (_req, res) => {
     public_base_url: PUBLIC_BASE_URL,
     webhook_url: PUBLIC_BASE_URL ? `${PUBLIC_BASE_URL}/webhook` : "(PUBLIC_BASE_URL unset)",
     client_js: store.config.caddy_base_url ? `${baseUrl().replace(/\/api$/, "")}/assets/client.js` : null,
-    test_hints: TEST_HINTS,
+    test_data: DRIVER_TEST_DATA,
     configured: Boolean(store.config.caddy_base_url && store.config.caddy_token),
   });
 });
@@ -109,7 +121,7 @@ app.get("/api/methods", async (_req, res) => {
   const methods = (Array.isArray(list) ? list : [])
     .filter((m) => typeof m.driver === "string" && m.driver.endsWith("_ach"))
     .map((m) => ({ id: m.id, driver: m.driver, name: m.name }));
-  res.json({ ok: result.ok, methods, test_hints: TEST_HINTS });
+  res.json({ ok: result.ok, methods, test_data: DRIVER_TEST_DATA });
 });
 
 app.get("/api/transactions", (_req, res) => res.json(store.transactions));

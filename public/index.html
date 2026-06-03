@@ -198,7 +198,8 @@ function renderMethods(methods){
   host.innerHTML = methods.map(m => {
     const fields = Object.keys(m.payment_fields || {});
     const total = m.checkout && typeof m.checkout.total === "number" ? "$"+(m.checkout.total/100).toFixed(2) : "";
-    const hint = (CFG && CFG.test_hints && CFG.test_hints[m.driver]) ? `<div class="fields">🧪 ${esc(CFG.test_hints[m.driver])}</div>` : "";
+    const td = (CFG && CFG.test_data && CFG.test_data[m.driver]) || null;
+    const hint = td ? `<div class="fields">🧪 ${esc(td.note)}</div>` : "";
     return `<div class="method" id="m-${esc(m.id)}">
       <div class="top"><div><span class="name">${esc(m.name)}</span> <span class="muted">${esc(m.driver)}</span></div>
         <button class="secondary" onclick="useMethod('${esc(m.id)}')">Use →</button></div>
@@ -283,7 +284,16 @@ $("#path-direct").addEventListener("click", async () => {
   dHint();
   show("box-direct", true);
 });
-function dHint(){ const o=$("#d-method").selectedOptions[0]; $("#d-hint").textContent = o ? (CFG.test_hints||{})[o.dataset.driver]||"" : ""; }
+// Recognize the selected method by its driver (never id) and pre-fill the
+// driver's test routing/account.
+function dHint(){
+  const o = $("#d-method").selectedOptions[0];
+  if (!o) { $("#d-hint").textContent = ""; return; }
+  const td = (CFG.test_data || {})[o.dataset.driver] || {};
+  $("#d-hint").textContent = td.note || "";
+  if (td.routing) $("#d-routing").value = td.routing;
+  if (td.account) $("#d-account").value = td.account;
+}
 $("#d-method").addEventListener("change", dHint);
 $("#d-charge").addEventListener("click", async () => {
   $("#d-msg").textContent = ""; const o = $("#d-method").selectedOptions[0];
